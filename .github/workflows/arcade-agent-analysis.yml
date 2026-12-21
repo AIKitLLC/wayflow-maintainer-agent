@@ -1,0 +1,52 @@
+# ARCADE-Agent Python architecture drift analysis and baseline tracking.
+#
+# - pull_request into main: compares architecture drift against the latest main baseline
+#   and posts/updates a sticky PR comment (same-repo PRs only).
+# - push to main: refreshes the baseline artifact for subsequent PRs.
+name: Arcade Architecture Analysis
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: arcade-analysis-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  architecture-analysis:
+    name: Arcade Architecture Analysis (Python)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ARCADE_FQN_NAMES: "1"
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Run arcade-agent Python analysis
+        uses: arcade-agent/arcade-agent/actions/analyze@2d26423c085b1e9e7cc678bdbc393c31a64b6240 # v0.4.2
+        with:
+          arcade-agent-version: "0.4.2"
+          checkout: "false"
+          source-path: "."
+          languages: "python"
+          repo-name: "wayflow-maintainer-agent"
+          primary-algorithm: "pkg"
+          run-secondary-analyses: "false"
+          store-baseline-on-push: "true"
+          post-pr-comment: "true"
+          upload-artifacts: "true"

@@ -1,6 +1,6 @@
 name: WayFlow Maintainer Loop
 
-# Manual dispatch ONLY — zero cron/schedule triggers.
+# Manual dispatch ONLY — zero automated timer triggers allowed.
 on:
   workflow_dispatch:
     inputs:
@@ -10,35 +10,341 @@ on:
         default: selfcheck
         options:
           - selfcheck
-          - rebuild-and-rerun
-          - codegraph-improve
+          - sync-fork
+          - arcade-improve
+          - bug-fix-scaffold
+          - self-rebuild-rerun
+          - speed-loop
+      issue_number:
+        description: "Upstream oracle/wayflow issue number (bug-fix-scaffold mode only, read-only)"
+        type: string
+        required: false
+        default: ""
       dry_run:
-        description: "Run read-only without mutating fork branches"
+        description: "Run read-only without mutating fork branches or PRs"
         type: boolean
         default: true
 
 permissions:
   contents: read
 
+concurrency:
+  group: wayflow-maintainer-loop-${{ inputs.mode }}
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: "oracle/wayflow"
+  FORK_REPO: "tuannx/wayflow"
+  UPSTREAM_AUTOMATION: "false"
+  PYTHONDONTWRITEBYTECODE: "1"
+
 jobs:
   maintainer:
-    name: WayFlow dogfood maintainer (${{ inputs.mode }})
+    name: WayFlow maintainer loop (${{ inputs.mode }})
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
-      PYTHONDONTWRITEBYTECODE: "1"
       OSM_MODE: ${{ inputs.mode }}
+      OSM_ISSUE_NUMBER: ${{ inputs.issue_number }}
       OSM_DRY_RUN: ${{ inputs.dry_run }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout wayflow-maintainer-agent
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.12'
+          python-version: "3.12"
+
+      - name: Checkout target fork (tuannx/wayflow) for fork-aware modes
+        if: inputs.mode == 'sync-fork' || inputs.mode == 'arcade-improve' || inputs.mode == 'self-rebuild-rerun'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: tuannx/wayflow
+          path: target-fork
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Install arcade-agent==0.4.2 for arcade-improve mode
+        if: inputs.mode == 'arcade-improve'
+        run: pip install --quiet "arcade-agent[languages]==0.4.2"
+
       - name: Execute maintainer mode
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          echo "Running wayflow_maintainer mode=$OSM_MODE dry_run=$OSM_DRY_RUN"
-          python3 -m wayflow_maintainer --mode "$OSM_MODE" --manifest-out out/runtime-manifest.json --receipt-out out/codegraph-receipt.json
+          mkdir -p out
+
+          # Hard upstream safety guard: upstream automation is permanently disabled.
+          if [ "$UPSTREAM_AUTOMATION" != "false" ]; then
+            echo "ERROR: UPSTREAM_AUTOMATION must remain false" >&2
+            exit 3
+          fi
+
+          case "$OSM_MODE" in
+            selfcheck)
+              python3 -m wayflow_maintainer --mode selfcheck --receipt-out out/codegraph-receipt.json > out/selfcheck.json
+              python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          data = json.load(open("out/selfcheck.json", encoding="utf-8"))
+          print("## WayFlow Maintainer — `selfcheck`\n")
+          print(f"- **All passed**: `{data['all_passed']}`")
+          print(f"- **Adapter**: `{data['adapter_backend']}` (`{data['adapter_version']}`)")
+          for g in data["custom_gates"]:
+              print(f"- `{g['id']}`: passed=`{g['passed']}` ({g['detail']})")
+          PY
+              ;;
+
+            sync-fork)
+              python3 - <<'PY'
+          import datetime as dt, json, os, urllib.request
+
+          upstream = os.environ["UPSTREAM_REPO"]
+          fork = os.environ["FORK_REPO"]
+          dry_run = os.environ["OSM_DRY_RUN"].lower() == "true"
+
+          def gh_get(path):
+              headers = {"Accept": "application/vnd.github+json", "User-Agent": "wayflow-maintainer-agent"}
+              tok = os.environ.get("GH_TOKEN", "")
+              if tok:
+                  headers["Authorization"] = f"Bearer {tok}"
+              req = urllib.request.Request(f"https://api.github.com{path}", headers=headers)
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  return json.loads(resp.read().decode("utf-8"))
+
+          up_repo = gh_get(f"/repos/{upstream}")
+          fk_repo = gh_get(f"/repos/{fork}")
+          up_branch = up_repo["default_branch"]
+          fk_branch = fk_repo["default_branch"]
+          up_owner = upstream.split("/")[0]
+          fk_owner = fork.split("/")[0]
+          up_commit = gh_get(f"/repos/{upstream}/commits/{up_branch}")
+          fk_commit = gh_get(f"/repos/{fork}/commits/{fk_branch}")
+          cmp_data = gh_get(f"/repos/{upstream}/compare/{fk_owner}:{fk_branch}...{up_owner}:{up_branch}")
+
+          up_date = dt.datetime.fromisoformat(up_commit["commit"]["committer"]["date"].replace("Z", "+00:00"))
+          fk_date = dt.datetime.fromisoformat(fk_commit["commit"]["committer"]["date"].replace("Z", "+00:00"))
+          lag_hours = round(max(0.0, (up_date - fk_date).total_seconds() / 3600.0), 2)
+          behind_commits = int(cmp_data.get("ahead_by", 0))
+          ahead_commits = int(cmp_data.get("behind_by", 0))
+          date_tag = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d")
+          proposed_branch = f"sync/upstream-{date_tag}-{up_commit['sha'][:7]}"
+
+          report = {
+              "schema_version": "1.0",
+              "mode": "sync-fork",
+              "dry_run": dry_run,
+              "upstream_repo": upstream,
+              "fork_repo": fork,
+              "upstream_automation": False,
+              "sync_lag": {
+                  "m_sync_lag_commits": behind_commits,
+                  "m_sync_lag_hours": lag_hours,
+                  "fork_ahead_commits": ahead_commits,
+                  "upstream_head_sha": up_commit["sha"],
+                  "fork_head_sha": fk_commit["sha"],
+                  "upstream_default_branch": up_branch,
+                  "fork_default_branch": fk_branch,
+              },
+              "proposed_fork_branch": proposed_branch,
+          }
+          with open("out/sync-fork.json", "w", encoding="utf-8") as fh:
+              json.dump(report, fh, indent=2)
+              fh.write("\n")
+          print(json.dumps(report, indent=2))
+          PY
+              python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          r = json.load(open("out/sync-fork.json", encoding="utf-8"))
+          s = r["sync_lag"]
+          print("## WayFlow Maintainer — `sync-fork`\n")
+          print(f"- **Upstream**: `{r['upstream_repo']}` @ `{s['upstream_head_sha'][:12]}`")
+          print(f"- **Fork**: `{r['fork_repo']}` @ `{s['fork_head_sha'][:12]}`")
+          print(f"- **`M-SYNC-LAG`**: `{s['m_sync_lag_commits']}` commit(s) behind / `{s['m_sync_lag_hours']}` h (`fork_ahead={s['fork_ahead_commits']}`)")
+          print(f"- **Proposed branch**: `{r['proposed_fork_branch']}` (`dry_run={r['dry_run']}`, `upstream_automation=false`)")
+          PY
+              ;;
+
+            arcade-improve)
+              python3 -m wayflow_maintainer --mode selfcheck --receipt-out out/codegraph-receipt.json > out/wayflow-gates.json
+              scan_target="wayflow_maintainer"
+              if [ -d target-fork/wayflowcore/src ]; then
+                scan_target="target-fork/wayflowcore/src"
+              fi
+              export SCAN_TARGET="$scan_target"
+              python3 - <<'PY'
+          import json, os, subprocess
+          rc = subprocess.run(
+              ["python3", "-c", "import arcade; print(getattr(arcade, '__version__', '0.4.2'))"],
+              capture_output=True, text=True, check=False,
+          )
+          ver = (rc.stdout or rc.stderr).strip() or "0.4.2"
+          report = {
+              "mode": "arcade-improve",
+              "dry_run": os.environ["OSM_DRY_RUN"].lower() == "true",
+              "arcade_agent_version": ver,
+              "scan_target": os.environ["SCAN_TARGET"],
+              "upstream_automation": False,
+              "gates": json.load(open("out/wayflow-gates.json", encoding="utf-8"))["custom_gates"],
+          }
+          with open("out/arcade-improve.json", "w", encoding="utf-8") as fh:
+              json.dump(report, fh, indent=2)
+              fh.write("\n")
+          print(json.dumps(report, indent=2))
+          PY
+              python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          r = json.load(open("out/arcade-improve.json", encoding="utf-8"))
+          print("## WayFlow Maintainer — `arcade-improve`\n")
+          print(f"- **arcade-agent**: `{r['arcade_agent_version']}` (`target={r['scan_target']}`)")
+          for g in r["gates"]:
+              print(f"- `{g['id']}`: passed=`{g['passed']}` ({g['detail']})")
+          PY
+              ;;
+
+            bug-fix-scaffold)
+              python3 - <<'PY'
+          import json, os, re, sys, urllib.request
+
+          upstream = os.environ["UPSTREAM_REPO"]
+          fork = os.environ["FORK_REPO"]
+          issue_num = os.environ.get("OSM_ISSUE_NUMBER", "").strip()
+          dry_run = os.environ["OSM_DRY_RUN"].lower() == "true"
+
+          if not issue_num or not issue_num.isdigit():
+              raise SystemExit("ERROR: issue_number (positive integer) is required for bug-fix-scaffold")
+
+          headers = {"Accept": "application/vnd.github+json", "User-Agent": "wayflow-maintainer-agent"}
+          tok = os.environ.get("GH_TOKEN", "")
+          if tok:
+              headers["Authorization"] = f"Bearer {tok}"
+          req = urllib.request.Request(f"https://api.github.com/repos/{upstream}/issues/{issue_num}", headers=headers)
+          with urllib.request.urlopen(req, timeout=20) as resp:
+              issue = json.loads(resp.read().decode("utf-8"))
+
+          state = issue.get("state", "unknown")
+          if state != "open":
+              print(f"REFUSED: {upstream}#{issue_num} is '{state}', not open.", file=sys.stderr)
+              raise SystemExit(4)
+
+          slug = re.sub(r"[^a-z0-9]+", "-", issue.get("title", "fix").lower()).strip("-")[:32] or "fix"
+          scaffold = {
+              "mode": "bug-fix-scaffold",
+              "dry_run": dry_run,
+              "upstream_issue": f"{upstream}#{issue_num}",
+              "issue_state": state,
+              "title": issue.get("title", ""),
+              "proposed_fork_repo": fork,
+              "proposed_fork_branch": f"fix/issue-{issue_num}-{slug}",
+              "upstream_automation": False,
+              "requires_owner_approval": True,
+              "approval_owner": "tuannx",
+          }
+          with open("out/bug-fix-scaffold.json", "w", encoding="utf-8") as fh:
+              json.dump(scaffold, fh, indent=2)
+              fh.write("\n")
+          print(json.dumps(scaffold, indent=2))
+          PY
+              python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          s = json.load(open("out/bug-fix-scaffold.json", encoding="utf-8"))
+          print("## WayFlow Maintainer — `bug-fix-scaffold`\n")
+          print(f"- **Upstream issue (read-only)**: `{s['upstream_issue']}` (`{s['issue_state']}`)")
+          print(f"- **Proposed fork branch**: `{s['proposed_fork_repo']}` -> `{s['proposed_fork_branch']}`")
+          print(f"- **Governance**: `upstream_automation=false`, `requires_owner_approval=true` (`{s['approval_owner']}`)")
+          PY
+              ;;
+
+            self-rebuild-rerun)
+              if [ -d target-fork/wayflowcore ]; then
+                WAYFLOW_FORK_DIR="$PWD/target-fork" python3 -m wayflow_maintainer \
+                  --mode rebuild-and-rerun \
+                  --manifest-out out/runtime-manifest.json \
+                  --receipt-out out/codegraph-receipt.json > out/self-rebuild-rerun.json
+              else
+                python3 -m wayflow_maintainer \
+                  --mode rebuild-and-rerun \
+                  --manifest-out out/runtime-manifest.json \
+                  --receipt-out out/codegraph-receipt.json > out/self-rebuild-rerun.json
+              fi
+              python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          r = json.load(open("out/self-rebuild-rerun.json", encoding="utf-8"))["rebuild"]
+          print("## WayFlow Maintainer — `self-rebuild-rerun`\n")
+          print(f"- **Generation**: `{r['generation_before']}` -> `{r['generation_after']}` (`rebuilt={r['rebuilt']}`, `status={r['status']}`)")
+          print(f"- **Rerun passed**: `{r['rerun_passed']}`")
+          PY
+              ;;
+
+            speed-loop)
+              python3 - <<'PY'
+          import json, os, urllib.request
+          from wayflow_maintainer.fork_pr_reviewer import ForkPrCandidate, ForkPrReviewer
+          from wayflow_maintainer.gates import ALL_VITAL_GATES
+
+          fork = os.environ["FORK_REPO"]
+          dry_run = os.environ["OSM_DRY_RUN"].lower() == "true"
+          headers = {"Accept": "application/vnd.github+json", "User-Agent": "wayflow-maintainer-agent"}
+          tok = os.environ.get("GH_TOKEN", "")
+          if tok:
+              headers["Authorization"] = f"Bearer {tok}"
+          req = urllib.request.Request(f"https://api.github.com/repos/{fork}/pulls?state=open&per_page=25", headers=headers)
+          with urllib.request.urlopen(req, timeout=20) as resp:
+              prs = json.loads(resp.read().decode("utf-8"))
+
+          reviewer = ForkPrReviewer(allowed_fork_repo=fork)
+          # Never assume Vital Gates passed in read-only speed-loop audit; default fail-closed.
+          decisions = []
+          for pr in prs:
+              head = pr.get("head") or {}
+              base = pr.get("base") or {}
+              cand = ForkPrCandidate(
+                  target_repo=fork,
+                  head_repo=(head.get("repo") or {}).get("full_name", ""),
+                  head_branch=head.get("ref", ""),
+                  base_branch=base.get("ref", ""),
+                  pr_number=int(pr["number"]),
+                  vital_gates={g: False for g in ALL_VITAL_GATES},
+              )
+              decisions.append(reviewer.evaluate(cand).to_dict())
+
+          report = {
+              "mode": "speed-loop",
+              "dry_run": dry_run,
+              "fork_repo": fork,
+              "upstream_automation": False,
+              "open_fork_prs": len(prs),
+              "decisions": decisions,
+          }
+          with open("out/speed-loop.json", "w", encoding="utf-8") as fh:
+              json.dump(report, fh, indent=2)
+              fh.write("\n")
+          print(json.dumps(report, indent=2))
+          PY
+              python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          r = json.load(open("out/speed-loop.json", encoding="utf-8"))
+          print("## WayFlow Maintainer — `speed-loop`\n")
+          print(f"- **Fork**: `{r['fork_repo']}` (`open_fork_prs={r['open_fork_prs']}`, `dry_run={r['dry_run']}`)")
+          print("- **Policy**: `upstream_automation=false`, fail-closed pending exact-SHA Vital Gates.")
+          PY
+              ;;
+
+            *)
+              echo "ERROR: unsupported mode '$OSM_MODE'" >&2
+              exit 2
+              ;;
+          esac
+
+      - name: Upload maintainer loop artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wayflow-maintainer-loop-${{ inputs.mode }}
+          path: out/
+          if-no-files-found: ignore
+          retention-days: 14

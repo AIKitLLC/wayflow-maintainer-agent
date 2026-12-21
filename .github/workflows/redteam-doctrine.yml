@@ -1,0 +1,191 @@
+# Redteam Doctrine Gate — deterministic PR verdict (pass | warn | block, no LLM judge).
+#
+# Pins AIKitLLC/redteam-doctrine @ 005aa7207445cc98a2c29428a137629681d304b4 and installs
+# it in editable mode from $RUNNER_TEMP (with ruff==0.6.9) so schema/verdict.schema.json
+# resolves cleanly without leaving a nested clone in the repo workspace.
+# .redteam/policy.json records the repo's target doctrine policy (documentary alongside
+# pr_redteam v0.1.0 built-in defaults until upstream loads repo policy files).
+#
+# Note: AIKitLLC/redteam-doctrine is currently private in the AIKitLLC org. Configure
+# REDTEAM_DOCTRINE_TOKEN (read-only Contents on AIKitLLC/redteam-doctrine) as a repo/org
+# secret to enable enforcement. Runs where the token is unavailable (unconfigured secret
+# or external fork PRs) skip gracefully with a notice until the secret is provisioned or
+# the doctrine repo is made public.
+name: Redteam Doctrine Gate
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: redteam-doctrine-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DOCTRINE_REPO: AIKitLLC/redteam-doctrine
+  DOCTRINE_REF: 005aa7207445cc98a2c29428a137629681d304b4
+  ENFORCE_BLOCK: "true"
+
+jobs:
+  doctrine-gate:
+    name: Redteam Doctrine Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Check redteam-doctrine repository access
+        id: auth
+        env:
+          HAS_DOCTRINE_TOKEN: ${{ secrets.REDTEAM_DOCTRINE_TOKEN != '' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$HAS_DOCTRINE_TOKEN" = "true" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            curl_args=(-sf -o /dev/null -H "Accept: application/vnd.github+json")
+            if [ -n "$GH_TOKEN" ]; then
+              curl_args+=(-H "Authorization: Bearer ${GH_TOKEN}")
+            fi
+            if curl "${curl_args[@]}" "https://api.github.com/repos/${DOCTRINE_REPO}/commits/${DOCTRINE_REF}"; then
+              echo "available=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "available=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::Skipping Redteam Doctrine Gate: ${DOCTRINE_REPO} is private and REDTEAM_DOCTRINE_TOKEN is unavailable (unconfigured secret or fork PR)."
+              {
+                echo "## Redteam Doctrine Gate — Skipped"
+                echo ""
+                echo "\`REDTEAM_DOCTRINE_TOKEN\` is unavailable in this run (secret not configured or fork PR) and \`${DOCTRINE_REPO}\` is not publicly readable."
+                echo "Configure a read-only Contents token for \`${DOCTRINE_REPO}\` as \`REDTEAM_DOCTRINE_TOKEN\` to enforce deterministic doctrine checks."
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+
+      - name: Checkout repository (full history for base/head diff)
+        if: steps.auth.outputs.available == 'true'
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Checkout pinned redteam-doctrine
+        if: steps.auth.outputs.available == 'true'
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: ${{ env.DOCTRINE_REPO }}
+          ref: ${{ env.DOCTRINE_REF }}
+          path: .redteam-doctrine-src
+          token: ${{ secrets.REDTEAM_DOCTRINE_TOKEN || github.token }}
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Relocate redteam-doctrine outside repo workspace
+        if: steps.auth.outputs.available == 'true'
+        run: |
+          rm -rf "$RUNNER_TEMP/redteam-doctrine-src"
+          mv .redteam-doctrine-src "$RUNNER_TEMP/redteam-doctrine-src"
+
+      - name: Set up Python 3.12
+        if: steps.auth.outputs.available == 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install pr_redteam (editable for schema resolution) and ruff
+        if: steps.auth.outputs.available == 'true'
+        run: pip install -e "$RUNNER_TEMP/redteam-doctrine-src" "ruff==0.6.9"
+
+      - name: Resolve base and head SHAs
+        if: steps.auth.outputs.available == 'true'
+        id: refs
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ]; then
+            head="$PR_HEAD_SHA"
+            base=$(git merge-base "$PR_BASE_SHA" "$PR_HEAD_SHA" 2>/dev/null || echo "$PR_BASE_SHA")
+          else
+            head="$HEAD_SHA"
+            base="$PUSH_BEFORE"
+            if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+              base=$(git merge-base "origin/$DEFAULT_BRANCH" "$head" 2>/dev/null || true)
+              if [ -z "$base" ] || [ "$base" = "$head" ]; then
+                base=$(git rev-parse "${head}~1" 2>/dev/null || echo "$head")
+              fi
+            fi
+          fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+
+      - name: Run Redteam Doctrine Gate
+        if: steps.auth.outputs.available == 'true'
+        id: doctrine
+        env:
+          BASE_SHA: ${{ steps.refs.outputs.base }}
+          HEAD_SHA: ${{ steps.refs.outputs.head }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          mkdir -p .redteam-out
+          pr_redteam run \
+            --repo . \
+            --base "$BASE_SHA" \
+            --head "$HEAD_SHA" \
+            --run-id "$RUN_ID" \
+            --out .redteam-out/verdict.json
+          pr_redteam verify --verdict .redteam-out/verdict.json
+          pr_redteam render --verdict .redteam-out/verdict.json > .redteam-out/comment.md
+          cat .redteam-out/comment.md >> "$GITHUB_STEP_SUMMARY"
+          verdict=$(python3 -c "import json; print(json.load(open('.redteam-out/verdict.json'))['verdict'])")
+          echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+          echo "Redteam Doctrine verdict: $verdict"
+
+      - name: Upsert Redteam Doctrine PR comment (same-repo PRs only)
+        if: always() && steps.auth.outputs.available == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          if [ -s .redteam-out/comment.md ]; then
+            marker="<!-- pr-redteam-verdict -->"
+            comment_id=$(gh api --paginate "repos/${REPO}/issues/${PR_NUMBER}/comments" \
+              --jq ".[] | select(.user.login == \"github-actions[bot]\" and ((.body // \"\") | contains(\"${marker}\"))) | .id" | tail -n 1 || true)
+            if [ -n "$comment_id" ]; then
+              gh api -X PATCH "repos/${REPO}/issues/comments/${comment_id}" \
+                -F body=@.redteam-out/comment.md > /dev/null
+            else
+              gh pr comment "$PR_NUMBER" --body-file .redteam-out/comment.md
+            fi
+          fi
+
+      - name: Upload doctrine verdict artifact
+        if: always() && steps.auth.outputs.available == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: redteam-doctrine-verdict
+          path: .redteam-out/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Enforce doctrine verdict
+        if: always() && steps.auth.outputs.available == 'true'
+        env:
+          VERDICT: ${{ steps.doctrine.outputs.verdict }}
+        run: |
+          echo "Redteam Doctrine verdict: $VERDICT (deterministic, no LLM judge)"
+          if [ "$VERDICT" = "block" ] && [ "$ENFORCE_BLOCK" = "true" ]; then
+            echo "Blocked by Redteam Doctrine Gate. See .redteam-out/verdict.json."
+            exit 1
+          fi
