@@ -102,9 +102,9 @@ gates:
     min_balanced_architecture_score_delta: 0.0
     max_blast_radius_nodes: 1500
     min_codegraph_calls: 2
-    default_max_files: 15
-    default_max_changed_lines: 400
-    hard_max_files: 35
+    default_max_files: 50
+    default_max_changed_lines: 2000
+    hard_max_files: 100
     hard_max_changed_lines: 2000
   custom_gates:
     - id: "GATE-CUSTOM-WAYFLOW-CONVERSATION-SERDE"

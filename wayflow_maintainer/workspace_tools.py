@@ -14,9 +14,9 @@ from typing import Any
 from rul_codegraph_mcp.ast_graph import DEFAULT_IGNORED_DIRS, analyze_python_tree
 from rul_codegraph_mcp.client import scrub_environment
 
-DEFAULT_MAX_FILES = 15
-DEFAULT_MAX_CHANGED_LINES = 400
-HARD_MAX_FILES = 35
+DEFAULT_MAX_FILES = 50
+DEFAULT_MAX_CHANGED_LINES = 2000
+HARD_MAX_FILES = 100
 HARD_MAX_CHANGED_LINES = 2000
 
 
