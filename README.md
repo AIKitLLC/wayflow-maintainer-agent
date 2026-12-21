@@ -12,7 +12,7 @@ Part of the [`AIKitLLC/oss-maintainer-agent`](https://github.com/AIKitLLC/oss-ma
 - **`wayflow_maintainer/optimizer_agent.py`** — Bounded batched JSON tool loop with package-subtree cooldown and Reflector lesson distillation.
 - **`wayflow_maintainer/fork_pr_reviewer.py`** — Fail-closed PR review gate enforcing fork-only `auto/arcade-*`/`auto/fix-*` auto-merge at 100% pass; upstream `oracle/wayflow` always requires explicit `tuannx` approval.
 - **`wayflow_maintainer/osm_mcp_server.py`** — Inbound stdio JSON-RPC 2.0 MCP server exposing the 6 canonical `osm.*` tools (`osm.list_pairs`, `osm.detect_drift`, `osm.run_dogfood_selfcheck`, `osm.self_rebuild_rerun`, `osm.cross_compare`, `osm.query_lessons`).
-- **`rul_codegraph_mcp/`** — Stdlib-only `rul-codegraph` MCP stdio client (`lang="python"`), `ast`-based `TYPE_CHECKING`-aware graph extractor, drift/gen `N -> N+1` rebuild-and-rerun controller, and `MetaMuseLlmClient` (`muse-ember-1.1` -> `muse-ember-1.0` on `https://api.meta.ai/v1`, `max_tokens: 262144`, omitted `response_format`, plus OpenRouter/Gemini fallbacks).
+- **`rul_codegraph_mcp/`** — Stdlib-only `rul-codegraph` MCP stdio client (`lang="python"`), `ast`-based `TYPE_CHECKING`-aware graph extractor, drift/gen `N -> N+1` rebuild-and-rerun controller, and `DeepSeekFlashLlmClient` (`deepseek-flash` on `https://api.deepseek.com/v1`, key `DEEPSEEK_API_KEY`, OpenRouter/Gemini fallbacks).
 
 ## Quick Start
 

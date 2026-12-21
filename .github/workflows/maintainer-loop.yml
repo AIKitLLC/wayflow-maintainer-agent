@@ -75,6 +75,12 @@ jobs:
       - name: Execute maintainer mode
         env:
           GH_TOKEN: ${{ github.token }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          OSM_GITHUB_APP_ID: ${{ secrets.OSM_GITHUB_APP_ID }}
+          OSM_GITHUB_APP_INSTALLATION_ID: ${{ secrets.OSM_GITHUB_APP_INSTALLATION_ID }}
+          OSM_GITHUB_APP_PRIVATE_KEY: ${{ secrets.OSM_GITHUB_APP_PRIVATE_KEY }}
         run: |
           set -euo pipefail
           mkdir -p out

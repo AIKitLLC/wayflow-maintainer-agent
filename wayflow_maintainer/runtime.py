@@ -9,18 +9,18 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from rul_codegraph_mcp.meta_llm import (
-    DEFAULT_META_BASE_URL,
-    DEFAULT_META_MAX_OUTPUT_TOKENS,
-    DEFAULT_META_MODEL,
-    DEFAULT_META_PROVIDER,
-    resolve_meta_llm_config,
+from rul_codegraph_mcp.deepseek_llm import (
+    DEFAULT_DEEPSEEK_BASE_URL,
+    DEFAULT_DEEPSEEK_MAX_OUTPUT_TOKENS,
+    DEFAULT_DEEPSEEK_MODEL,
+    DEFAULT_DEEPSEEK_PROVIDER,
+    resolve_deepseek_llm_config,
 )
 
-DEFAULT_LLM_PROVIDER = DEFAULT_META_PROVIDER
-DEFAULT_LLM_MODEL = DEFAULT_META_MODEL
-DEFAULT_LLM_BASE_URL = DEFAULT_META_BASE_URL
-DEFAULT_LLM_MAX_OUTPUT_TOKENS = DEFAULT_META_MAX_OUTPUT_TOKENS
+DEFAULT_LLM_PROVIDER = DEFAULT_DEEPSEEK_PROVIDER
+DEFAULT_LLM_MODEL = DEFAULT_DEEPSEEK_MODEL
+DEFAULT_LLM_BASE_URL = DEFAULT_DEEPSEEK_BASE_URL
+DEFAULT_LLM_MAX_OUTPUT_TOKENS = DEFAULT_DEEPSEEK_MAX_OUTPUT_TOKENS
 
 
 @dataclass(frozen=True)
@@ -242,7 +242,7 @@ class WayflowMaintainerRuntime:
     def __init__(self, generation: int = 0) -> None:
         self.generation = int(generation)
         self.adapter = load_wayflowcore_adapter()
-        self.llm_config = resolve_meta_llm_config()
+        self.llm_config = resolve_deepseek_llm_config()
 
     def build_sample_tool_and_run(
         self,

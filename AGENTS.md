@@ -4,7 +4,7 @@ This repository (`AIKitLLC/wayflow-maintainer-agent`) is the standalone self-dog
 
 ## Source of Truth (SSOT)
 
-1. **`maintainer.yaml`** — pair configuration (`oracle/wayflow` <-> `tuannx/wayflow`), unified LLM provider (`meta-model-api` / `muse-ember-1.1` -> `muse-ember-1.0` on `https://api.meta.ai/v1`, `max_output_tokens: 262144`, `omit_json_object_response_format: true`, optional OpenRouter/Gemini fallback), `rul-codegraph` MCP settings, diff budgets (`15f / 400L` default, `35f / 2000L` max), and all 12 Vital + 2 Extended + 3 Custom Gates.
+1. **`maintainer.yaml`** — pair configuration (`oracle/wayflow` <-> `tuannx/wayflow`), unified LLM provider (`deepseek` / `deepseek-flash` on `https://api.deepseek.com/v1`, key `DEEPSEEK_API_KEY`, overrides `DEEPSEEK_BASE_URL` / `OSM_DEEPSEEK_BASE_URL` and `DEEPSEEK_MODEL` / `OSM_DEEPSEEK_MODEL`, optional OpenRouter/Gemini fallback), `rul-codegraph` MCP settings, diff budgets (`15f / 400L` default, `35f / 2000L` max), and all 12 Vital + 2 Extended + 3 Custom Gates.
 2. **Orphan branch `triage-state`** — `metrics.jsonl`, `lessons.json`, `xref-index.json`, and `runtime-manifest.json`. Zero fabricated PRs, SHAs, benchmark scores (`unmappedClaims == 0`), or secrets.
 3. **Central hub registry** — `AIKitLLC/oss-maintainer-agent` (`registry.yaml`) registers this repository for cross-framework learning (`OSS/Agent-Harness Guild (TS+Py+Cross)`).
 

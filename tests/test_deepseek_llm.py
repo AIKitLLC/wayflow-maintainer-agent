@@ -1,6 +1,6 @@
 # Copyright 2026 AI Kit LLC.
 # Licensed under the Apache License, Version 2.0.
-"""Tests for `MetaMuseLlmClient` and OpenRouter/Gemini fallbacks (neutral fixture values)."""
+"""Tests for `DeepSeekFlashLlmClient` and OpenRouter/Gemini fallbacks (neutral fixture values)."""
 
 from __future__ import annotations
 
@@ -15,35 +15,49 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from rul_codegraph_mcp.meta_llm import (
-    DEFAULT_META_MAX_OUTPUT_TOKENS,
-    MetaLlmError,
-    MetaMuseLlmClient,
+from rul_codegraph_mcp.deepseek_llm import (
+    DEFAULT_DEEPSEEK_MAX_OUTPUT_TOKENS,
+    DeepSeekFlashLlmClient,
+    DeepSeekLlmError,
     build_chat_completion_payload,
-    resolve_meta_llm_config,
+    resolve_deepseek_llm_config,
 )
 
 
-class TestMetaMuseLlm(unittest.TestCase):
-    def test_defaults_and_omits_response_format(self) -> None:
-        cfg = resolve_meta_llm_config({})
-        self.assertEqual(cfg.base_url, "https://api.meta.ai/v1")
-        self.assertEqual(cfg.model_chain, ("muse-ember-1.1", "muse-ember-1.0"))
-        self.assertEqual(cfg.max_output_tokens, DEFAULT_META_MAX_OUTPUT_TOKENS)
-        self.assertTrue(cfg.omit_json_object_response_format)
+class TestDeepSeekFlashLlm(unittest.TestCase):
+    def test_defaults_and_env_overrides(self) -> None:
+        cfg = resolve_deepseek_llm_config({})
+        self.assertEqual(cfg.provider, "deepseek")
+        self.assertEqual(cfg.base_url, "https://api.deepseek.com/v1")
+        self.assertEqual(cfg.default_model, "deepseek-flash")
+        self.assertEqual(cfg.model_chain, ("deepseek-flash",))
+        self.assertEqual(cfg.api_key_envs, ("DEEPSEEK_API_KEY",))
+        self.assertEqual(cfg.max_output_tokens, DEFAULT_DEEPSEEK_MAX_OUTPUT_TOKENS)
+
+        custom = resolve_deepseek_llm_config(
+            {
+                "DEEPSEEK_BASE_URL": "https://custom.deepseek.invalid/v1/",
+                "DEEPSEEK_MODEL": "deepseek-chat",
+                "DEEPSEEK_API_KEY": "fixture-ds-credential",
+            }
+        )
+        self.assertEqual(custom.base_url, "https://custom.deepseek.invalid/v1")
+        self.assertEqual(custom.default_model, "deepseek-chat")
+        self.assertTrue(custom.api_key_configured)
+        self.assertEqual(custom.api_key_env_used, "DEEPSEEK_API_KEY")
 
         payload = build_chat_completion_payload(
-            model="muse-ember-1.1",
+            model="deepseek-flash",
             messages=[{"role": "user", "content": "hi"}],
         )
-        self.assertEqual(payload["max_tokens"], 262_144)
-        self.assertNotIn("response_format", payload)
+        self.assertEqual(payload["model"], "deepseek-flash")
+        self.assertEqual(payload["max_tokens"], DEFAULT_DEEPSEEK_MAX_OUTPUT_TOKENS)
 
     def test_rejects_non_https_remote_url(self) -> None:
-        with self.assertRaises(MetaLlmError):
-            resolve_meta_llm_config({"OSM_META_BASE_URL": "http://example.invalid/v1"})
+        with self.assertRaises(DeepSeekLlmError):
+            resolve_deepseek_llm_config({"DEEPSEEK_BASE_URL": "http://example.invalid/v1"})
 
-    def test_model_chain_and_openrouter_fallback(self) -> None:
+    def test_deepseek_model_chain_and_openrouter_gemini_fallbacks(self) -> None:
         seen_models: list[str] = []
 
         class _Handler(BaseHTTPRequestHandler):
@@ -51,14 +65,14 @@ class TestMetaMuseLlm(unittest.TestCase):
                 length = int(self.headers.get("Content-Length", "0"))
                 body = json.loads(self.rfile.read(length).decode("utf-8"))
                 self.server.seen.append((self.path, body))  # type: ignore[attr-defined]
-                if self.path.startswith("/meta/"):
+                if self.path.startswith("/ds/"):
                     model = body["model"]
                     seen_models.append(model)
-                    if model == "muse-ember-1.1":
+                    if model == "deepseek-flash":
                         self.send_response(503)
                         self.end_headers()
                         return
-                    resp = {"choices": [{"message": {"content": "from-muse-1.0"}}]}
+                    resp = {"choices": [{"message": {"content": "from-deepseek-backup"}}]}
                 elif self.path.startswith("/or/"):
                     resp = {"choices": [{"message": {"content": "from-openrouter"}}]}
                 else:
@@ -79,21 +93,20 @@ class TestMetaMuseLlm(unittest.TestCase):
         thread.start()
         try:
             port = server.server_address[1]
-            client = MetaMuseLlmClient(
+            client = DeepSeekFlashLlmClient(
                 env={
-                    "OSM_META_BASE_URL": f"http://127.0.0.1:{port}/meta",
-                    "META_API_KEY": "fixture-meta-credential",
+                    "OSM_DEEPSEEK_BASE_URL": f"http://127.0.0.1:{port}/ds",
+                    "OSM_DEEPSEEK_MODELS": "deepseek-flash,deepseek-chat",
+                    "DEEPSEEK_API_KEY": "fixture-ds-credential",
                 }
             )
             res = client.chat_completion([{"role": "user", "content": "ping"}])
-            self.assertEqual(res.provider, "meta-model-api")
-            self.assertEqual(res.model, "muse-ember-1.0")
+            self.assertEqual(res.provider, "deepseek")
+            self.assertEqual(res.model, "deepseek-chat")
             self.assertEqual(res.attempts, 2)
-            self.assertEqual(seen_models, ["muse-ember-1.1", "muse-ember-1.0"])
-            for _, body in server.seen:  # type: ignore[attr-defined]
-                self.assertNotIn("response_format", body)
+            self.assertEqual(seen_models, ["deepseek-flash", "deepseek-chat"])
 
-            or_client = MetaMuseLlmClient(
+            or_client = DeepSeekFlashLlmClient(
                 env={
                     "OSM_OPENROUTER_BASE_URL": f"http://127.0.0.1:{port}/or",
                     "OPENROUTER_API_KEY": "fixture-router-credential",
@@ -103,7 +116,7 @@ class TestMetaMuseLlm(unittest.TestCase):
             self.assertEqual(or_res.provider, "openrouter")
             self.assertEqual(or_res.content, "from-openrouter")
 
-            gm_client = MetaMuseLlmClient(
+            gm_client = DeepSeekFlashLlmClient(
                 env={
                     "OSM_GEMINI_BASE_URL": f"http://127.0.0.1:{port}/gm",
                     "GEMINI_API_KEY": "fixture-gemini-credential",

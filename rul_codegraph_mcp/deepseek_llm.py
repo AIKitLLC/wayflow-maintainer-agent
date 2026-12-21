@@ -1,6 +1,6 @@
 # Copyright 2026 AI Kit LLC.
 # Licensed under the Apache License, Version 2.0.
-"""Stdlib-only Meta Model API (`muse-ember-1.1` -> `muse-ember-1.0`) client with OpenRouter/Gemini fallback."""
+"""Stdlib-only DeepSeek Flash client (`deepseek-flash`) with OpenRouter/Gemini fallback."""
 
 from __future__ import annotations
 
@@ -12,23 +12,23 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any, Mapping
 
-DEFAULT_META_PROVIDER = "meta-model-api"
-DEFAULT_META_BASE_URL = "https://api.meta.ai/v1"
-DEFAULT_META_MODEL = "muse-ember-1.1"
-DEFAULT_META_MODEL_CHAIN = ("muse-ember-1.1", "muse-ember-1.0")
-DEFAULT_META_API_KEY_ENVS = ("META_API_KEY", "MODEL_API_KEY")
-DEFAULT_META_MODELS_ENV = "OSM_META_MODELS"
-DEFAULT_META_MAX_OUTPUT_TOKENS = 262_144
+DEFAULT_DEEPSEEK_PROVIDER = "deepseek"
+DEFAULT_DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1"
+DEFAULT_DEEPSEEK_MODEL = "deepseek-flash"
+DEFAULT_DEEPSEEK_MODEL_CHAIN = ("deepseek-flash",)
+DEFAULT_DEEPSEEK_API_KEY_ENVS = ("DEEPSEEK_API_KEY",)
+DEFAULT_DEEPSEEK_MODELS_ENV = "OSM_DEEPSEEK_MODELS"
+DEFAULT_DEEPSEEK_MAX_OUTPUT_TOKENS = 8_192
 
 DEFAULT_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
-DEFAULT_OPENROUTER_MODEL = "meta-llama/llama-3.3-70b-instruct:free"
+DEFAULT_OPENROUTER_MODEL = "openrouter/auto"
 DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
 
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
-class MetaLlmError(RuntimeError):
+class DeepSeekLlmError(RuntimeError):
     """Raised when LLM configuration is invalid or all configured providers/models fail."""
 
 
@@ -39,7 +39,7 @@ def _validate_base_url(raw_url: str) -> str:
         return url
     if parsed.scheme == "http" and parsed.hostname in _LOOPBACK_HOSTS:
         return url
-    raise MetaLlmError(
+    raise DeepSeekLlmError(
         f"LLM base_url must use https:// or loopback http:// (got {raw_url!r})"
     )
 
@@ -53,25 +53,28 @@ def _resolve_api_key(env: Mapping[str, str], names: tuple[str, ...]) -> tuple[st
 
 
 def _resolve_model_chain(env: Mapping[str, str]) -> tuple[str, ...]:
-    raw = env.get(DEFAULT_META_MODELS_ENV, "").strip() or env.get("OSM_META_MODEL", "").strip()
+    raw = (
+        env.get("DEEPSEEK_MODEL", "").strip()
+        or env.get("OSM_DEEPSEEK_MODEL", "").strip()
+        or env.get(DEFAULT_DEEPSEEK_MODELS_ENV, "").strip()
+    )
     if not raw:
-        return DEFAULT_META_MODEL_CHAIN
+        return DEFAULT_DEEPSEEK_MODEL_CHAIN
     models = tuple(m.strip() for m in raw.split(",") if m.strip())
-    return models if models else DEFAULT_META_MODEL_CHAIN
+    return models if models else DEFAULT_DEEPSEEK_MODEL_CHAIN
 
 
 @dataclass(frozen=True)
-class MetaLlmConfig:
-    """Resolved Meta Model API (Muse) runtime configuration."""
+class DeepSeekLlmConfig:
+    """Resolved DeepSeek Flash runtime configuration."""
 
-    provider: str = DEFAULT_META_PROVIDER
-    base_url: str = DEFAULT_META_BASE_URL
-    default_model: str = DEFAULT_META_MODEL
-    model_chain: tuple[str, ...] = DEFAULT_META_MODEL_CHAIN
-    api_key_envs: tuple[str, ...] = DEFAULT_META_API_KEY_ENVS
-    models_env: str = DEFAULT_META_MODELS_ENV
-    max_output_tokens: int = DEFAULT_META_MAX_OUTPUT_TOKENS
-    omit_json_object_response_format: bool = True
+    provider: str = DEFAULT_DEEPSEEK_PROVIDER
+    base_url: str = DEFAULT_DEEPSEEK_BASE_URL
+    default_model: str = DEFAULT_DEEPSEEK_MODEL
+    model_chain: tuple[str, ...] = DEFAULT_DEEPSEEK_MODEL_CHAIN
+    api_key_envs: tuple[str, ...] = DEFAULT_DEEPSEEK_API_KEY_ENVS
+    models_env: str = DEFAULT_DEEPSEEK_MODELS_ENV
+    max_output_tokens: int = DEFAULT_DEEPSEEK_MAX_OUTPUT_TOKENS
     api_key_configured: bool = False
     api_key_env_used: str | None = None
     openrouter_configured: bool = False
@@ -87,7 +90,6 @@ class MetaLlmConfig:
             "api_key_envs": list(self.api_key_envs),
             "models_env": self.models_env,
             "max_output_tokens": self.max_output_tokens,
-            "omit_json_object_response_format": self.omit_json_object_response_format,
             "api_key_configured": self.api_key_configured,
             "api_key_env_used": self.api_key_env_used,
             "fallback_providers": [
@@ -102,33 +104,36 @@ class MetaLlmConfig:
 
 
 @dataclass(frozen=True)
-class MetaCompletionResult:
+class DeepSeekCompletionResult:
     """Completion response from the first succeeding provider/model."""
 
     model: str
     content: str
     attempts: int
-    provider: str = DEFAULT_META_PROVIDER
+    provider: str = DEFAULT_DEEPSEEK_PROVIDER
 
 
-def resolve_meta_llm_config(env: Mapping[str, str] | None = None) -> MetaLlmConfig:
-    """Resolve Meta Model API config (plus fallback availability) without exposing secrets."""
+def resolve_deepseek_llm_config(env: Mapping[str, str] | None = None) -> DeepSeekLlmConfig:
+    """Resolve DeepSeek Flash config (plus fallback availability) without exposing secrets."""
     source = os.environ if env is None else env
-    raw_base = source.get("OSM_META_BASE_URL", "").strip() or DEFAULT_META_BASE_URL
+    raw_base = (
+        source.get("DEEPSEEK_BASE_URL", "").strip()
+        or source.get("OSM_DEEPSEEK_BASE_URL", "").strip()
+        or DEFAULT_DEEPSEEK_BASE_URL
+    )
     base_url = _validate_base_url(raw_base)
     model_chain = _resolve_model_chain(source)
-    api_key, key_env = _resolve_api_key(source, DEFAULT_META_API_KEY_ENVS)
+    api_key, key_env = _resolve_api_key(source, DEFAULT_DEEPSEEK_API_KEY_ENVS)
     or_key, _ = _resolve_api_key(source, ("OPENROUTER_API_KEY",))
     gm_key, _ = _resolve_api_key(source, ("GEMINI_API_KEY", "GOOGLE_API_KEY"))
-    return MetaLlmConfig(
-        provider=DEFAULT_META_PROVIDER,
+    return DeepSeekLlmConfig(
+        provider=DEFAULT_DEEPSEEK_PROVIDER,
         base_url=base_url,
         default_model=model_chain[0],
         model_chain=model_chain,
-        api_key_envs=DEFAULT_META_API_KEY_ENVS,
-        models_env=DEFAULT_META_MODELS_ENV,
-        max_output_tokens=DEFAULT_META_MAX_OUTPUT_TOKENS,
-        omit_json_object_response_format=True,
+        api_key_envs=DEFAULT_DEEPSEEK_API_KEY_ENVS,
+        models_env=DEFAULT_DEEPSEEK_MODELS_ENV,
+        max_output_tokens=DEFAULT_DEEPSEEK_MAX_OUTPUT_TOKENS,
         api_key_configured=api_key is not None,
         api_key_env_used=key_env,
         openrouter_configured=or_key is not None,
@@ -140,10 +145,10 @@ def build_chat_completion_payload(
     *,
     model: str,
     messages: list[dict[str, str]],
-    max_output_tokens: int = DEFAULT_META_MAX_OUTPUT_TOKENS,
+    max_output_tokens: int = DEFAULT_DEEPSEEK_MAX_OUTPUT_TOKENS,
     temperature: float | None = None,
 ) -> dict[str, Any]:
-    """Build OpenAI-compatible payload (strictly omits `response_format`)."""
+    """Build OpenAI-compatible DeepSeek chat completions payload."""
     payload: dict[str, Any] = {
         "model": model,
         "messages": messages,
@@ -154,8 +159,8 @@ def build_chat_completion_payload(
     return payload
 
 
-class MetaMuseLlmClient:
-    """Zero-dependency Meta Muse client with OpenRouter and Gemini fallback."""
+class DeepSeekFlashLlmClient:
+    """Zero-dependency DeepSeek Flash client with OpenRouter and Gemini fallback."""
 
     def __init__(
         self,
@@ -164,7 +169,7 @@ class MetaMuseLlmClient:
         timeout_sec: float = 60.0,
     ) -> None:
         self._env = dict(os.environ if env is None else env)
-        self.config = resolve_meta_llm_config(self._env)
+        self.config = resolve_deepseek_llm_config(self._env)
         self.timeout_sec = max(1.0, float(timeout_sec))
 
     def _post_openai_compat(
@@ -178,7 +183,7 @@ class MetaMuseLlmClient:
         max_tokens: int,
         temperature: float | None,
         attempts: int,
-    ) -> MetaCompletionResult:
+    ) -> DeepSeekCompletionResult:
         endpoint = f"{_validate_base_url(base_url)}/chat/completions"
         payload = build_chat_completion_payload(
             model=model,
@@ -200,9 +205,9 @@ class MetaMuseLlmClient:
         parsed = json.loads(raw)
         choices = parsed.get("choices") or []
         if not choices or not isinstance(choices[0], dict):
-            raise MetaLlmError(f"Empty choices returned by model {model!r}")
+            raise DeepSeekLlmError(f"Empty choices returned by model {model!r}")
         msg = choices[0].get("message") or {}
-        return MetaCompletionResult(
+        return DeepSeekCompletionResult(
             model=model,
             content=str(msg.get("content", "")),
             attempts=attempts,
@@ -218,7 +223,7 @@ class MetaMuseLlmClient:
         messages: list[dict[str, str]],
         temperature: float | None,
         attempts: int,
-    ) -> MetaCompletionResult:
+    ) -> DeepSeekCompletionResult:
         safe_base = _validate_base_url(base_url)
         endpoint = f"{safe_base}/models/{urllib.parse.quote(model, safe='')}:generateContent"
         contents = [
@@ -247,8 +252,8 @@ class MetaMuseLlmClient:
         parts = (((candidates[0] if candidates else {}).get("content") or {}).get("parts") or [])
         text = "".join(str(p.get("text", "")) for p in parts if isinstance(p, dict))
         if not text:
-            raise MetaLlmError(f"Empty Gemini response from model {model!r}")
-        return MetaCompletionResult(
+            raise DeepSeekLlmError(f"Empty Gemini response from model {model!r}")
+        return DeepSeekCompletionResult(
             model=model,
             content=text,
             attempts=attempts,
@@ -260,28 +265,28 @@ class MetaMuseLlmClient:
         messages: list[dict[str, str]],
         *,
         temperature: float | None = None,
-    ) -> MetaCompletionResult:
-        """Invoke Meta Muse chain, then optional OpenRouter and Gemini fallbacks."""
-        meta_key, _ = _resolve_api_key(self._env, DEFAULT_META_API_KEY_ENVS)
+    ) -> DeepSeekCompletionResult:
+        """Invoke DeepSeek Flash chain, then optional OpenRouter and Gemini fallbacks."""
+        ds_key, _ = _resolve_api_key(self._env, DEFAULT_DEEPSEEK_API_KEY_ENVS)
         or_key, _ = _resolve_api_key(self._env, ("OPENROUTER_API_KEY",))
         gm_key, _ = _resolve_api_key(self._env, ("GEMINI_API_KEY", "GOOGLE_API_KEY"))
 
-        if not (meta_key or or_key or gm_key):
-            raise MetaLlmError(
-                "Missing LLM API key; set META_API_KEY/MODEL_API_KEY, OPENROUTER_API_KEY, or GEMINI_API_KEY."
+        if not (ds_key or or_key or gm_key):
+            raise DeepSeekLlmError(
+                "Missing LLM API key; set DEEPSEEK_API_KEY, OPENROUTER_API_KEY, or GEMINI_API_KEY."
             )
 
         errors: list[str] = []
         attempts = 0
 
-        if meta_key:
+        if ds_key:
             for model in self.config.model_chain:
                 attempts += 1
                 try:
                     return self._post_openai_compat(
-                        provider=DEFAULT_META_PROVIDER,
+                        provider=DEFAULT_DEEPSEEK_PROVIDER,
                         base_url=self.config.base_url,
-                        api_key=meta_key,
+                        api_key=ds_key,
                         model=model,
                         messages=messages,
                         max_tokens=self.config.max_output_tokens,
@@ -289,9 +294,9 @@ class MetaMuseLlmClient:
                         attempts=attempts,
                     )
                 except urllib.error.HTTPError as exc:
-                    errors.append(f"meta:{model}: HTTP {exc.code}")
-                except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, MetaLlmError) as exc:
-                    errors.append(f"meta:{model}: {type(exc).__name__}: {exc}")
+                    errors.append(f"deepseek:{model}: HTTP {exc.code}")
+                except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, DeepSeekLlmError) as exc:
+                    errors.append(f"deepseek:{model}: {type(exc).__name__}: {exc}")
 
         if or_key:
             or_base = self._env.get("OSM_OPENROUTER_BASE_URL", "").strip() or DEFAULT_OPENROUTER_BASE_URL
@@ -304,13 +309,13 @@ class MetaMuseLlmClient:
                     api_key=or_key,
                     model=or_model,
                     messages=messages,
-                    max_tokens=min(self.config.max_output_tokens, 16_384),
+                    max_tokens=self.config.max_output_tokens,
                     temperature=temperature,
                     attempts=attempts,
                 )
             except urllib.error.HTTPError as exc:
                 errors.append(f"openrouter:{or_model}: HTTP {exc.code}")
-            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, MetaLlmError) as exc:
+            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, DeepSeekLlmError) as exc:
                 errors.append(f"openrouter:{or_model}: {type(exc).__name__}: {exc}")
 
         if gm_key:
@@ -328,7 +333,7 @@ class MetaMuseLlmClient:
                 )
             except urllib.error.HTTPError as exc:
                 errors.append(f"gemini:{gm_model}: HTTP {exc.code}")
-            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, MetaLlmError) as exc:
+            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, DeepSeekLlmError) as exc:
                 errors.append(f"gemini:{gm_model}: {type(exc).__name__}: {exc}")
 
-        raise MetaLlmError("All configured LLM providers/models failed: " + "; ".join(errors))
+        raise DeepSeekLlmError("All configured LLM providers/models failed: " + "; ".join(errors))

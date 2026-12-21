@@ -7,18 +7,17 @@ fork_repo: "tuannx/wayflow"
 maintainer_repo: "AIKitLLC/wayflow-maintainer-agent"
 
 llm_provider:
-  provider: "meta-model-api"
-  base_url: "https://api.meta.ai/v1"
-  default_model: "muse-ember-1.1"
+  provider: "deepseek"
+  base_url: "https://api.deepseek.com/v1"
+  base_url_env: "DEEPSEEK_BASE_URL"
+  default_model: "deepseek-flash"
+  model_env: "DEEPSEEK_MODEL"
   model_chain:
-    - "muse-ember-1.1"
-    - "muse-ember-1.0"
+    - "deepseek-flash"
   api_key_envs:
-    - "META_API_KEY"
-    - "MODEL_API_KEY"
-  models_env: "OSM_META_MODELS"
-  max_output_tokens: 262144
-  omit_json_object_response_format: true
+    - "DEEPSEEK_API_KEY"
+  models_env: "OSM_DEEPSEEK_MODELS"
+  max_output_tokens: 8192
   fallback_providers:
     - "openrouter"
     - "gemini"

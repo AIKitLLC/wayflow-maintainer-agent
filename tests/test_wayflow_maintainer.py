@@ -83,11 +83,10 @@ class TestWayflowMaintainer(unittest.TestCase):
 
     def test_selfhost_runtime_and_state_roundtrip(self) -> None:
         rt = WayflowMaintainerRuntime(generation=1)
-        self.assertEqual(rt.llm_config.provider, "meta-model-api")
-        self.assertEqual(rt.llm_config.default_model, "muse-ember-1.1")
-        self.assertEqual(rt.llm_config.base_url, "https://api.meta.ai/v1")
-        self.assertEqual(rt.llm_config.max_output_tokens, 262_144)
-        self.assertTrue(rt.llm_config.omit_json_object_response_format)
+        self.assertEqual(rt.llm_config.provider, "deepseek")
+        self.assertEqual(rt.llm_config.default_model, "deepseek-flash")
+        self.assertEqual(rt.llm_config.base_url, "https://api.deepseek.com/v1")
+        self.assertEqual(rt.llm_config.max_output_tokens, 8_192)
         state, adapter = rt.build_sample_tool_and_run(
             codegraph_fn=lambda query: {"query": query, "affected": 3},
             query="FlowExecutionState",
