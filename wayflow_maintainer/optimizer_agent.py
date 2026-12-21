@@ -9,6 +9,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from rul_codegraph_mcp.deepseek_llm import PromptCacheBuilder
+
 from .workspace_tools import CodingWorkspaceTools
 
 
@@ -158,20 +160,15 @@ class WayflowCodeOptimizerAgent:
                 cooldown_skipped=True,
             )
 
-        messages: list[dict[str, str]] = [
-            {
-                "role": "system",
-                "content": (
-                    "You are the WayFlow OSS Maintainer optimizer. Return ONLY JSON with keys: "
-                    '{"actions": [{"tool": "...", "args": {...}}], "done": bool, "summary": "..."}. '
-                    f"Available tools: {', '.join(self.workspace.tool_names())}."
-                ),
-            },
-            {
-                "role": "user",
-                "content": f"Subtree: {target_subtree}\nGoal: {initial_goal}",
-            },
-        ]
+        system_prompt = (
+            "You are the WayFlow OSS Maintainer optimizer. Return ONLY JSON with keys: "
+            '{"actions": [{"tool": "...", "args": {...}}], "done": bool, "summary": "..."}. '
+            f"Available tools: {', '.join(self.workspace.tool_names())}."
+        )
+        cache_builder = PromptCacheBuilder(
+            static_prefix=f"Subtree: {target_subtree}\nGoal: {initial_goal}",
+            max_turns=self.max_turns,
+        )
 
         tool_trace: list[dict[str, Any]] = []
         turns = 0
@@ -180,13 +177,19 @@ class WayflowCodeOptimizerAgent:
 
         for _ in range(self.max_turns):
             turns += 1
+            messages: list[dict[str, str]] = [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": cache_builder.render_turn_prompt(turn=turns)},
+            ]
             raw_reply = llm_turn_fn(messages)
-            messages.append({"role": "assistant", "content": raw_reply})
+            cache_builder.record_observation(turn=turns, label="assistant", content=raw_reply)
             try:
                 parsed = json.loads(raw_reply)
             except json.JSONDecodeError as exc:
-                messages.append(
-                    {"role": "user", "content": f"Invalid JSON response ({exc}); retry with valid JSON."}
+                cache_builder.record_observation(
+                    turn=turns,
+                    label="parse_error",
+                    content=f"Invalid JSON response ({exc}); retry with valid JSON.",
                 )
                 continue
 
@@ -198,6 +201,12 @@ class WayflowCodeOptimizerAgent:
                 try:
                     out = self._dispatch_tool(tool_name, args)
                     obs = {"tool": tool_name, "ok": True, "result": out}
+                    if tool_name == "read_file" and isinstance(out, str):
+                        cache_builder.record_read_observation(
+                            turn=turns,
+                            path=str(args.get("rel_path", "")),
+                            content=out,
+                        )
                 except Exception as exc:
                     obs = {"tool": tool_name, "ok": False, "error": f"{type(exc).__name__}: {exc}"}
                 tool_trace.append(obs)
@@ -207,12 +216,13 @@ class WayflowCodeOptimizerAgent:
                 finished = True
                 summary = str(parsed.get("summary") or "completed")
                 break
-            messages.append(
-                {
-                    "role": "user",
-                    "content": json.dumps({"observations": observations}, sort_keys=True, default=str),
-                }
-            )
+            non_read_obs = [o for o in observations if o.get("tool") != "read_file"]
+            if non_read_obs:
+                cache_builder.record_observation(
+                    turn=turns,
+                    label="observations",
+                    content=json.dumps(non_read_obs, sort_keys=True, default=str),
+                )
 
         self.cooldown.mark_run(target_subtree)
         lessons = self.distill_lessons(

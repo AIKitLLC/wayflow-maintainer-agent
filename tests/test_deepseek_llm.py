@@ -125,9 +125,49 @@ class TestDeepSeekFlashLlm(unittest.TestCase):
             gm_res = gm_client.chat_completion([{"role": "user", "content": "ping"}])
             self.assertEqual(gm_res.provider, "gemini")
             self.assertEqual(gm_res.content, "from-gemini")
+
+            ds_calls = [body for path, body in server.seen if path.startswith("/ds/")]  # type: ignore[attr-defined]
+            for call in ds_calls:
+                self.assertEqual(call.get("user_id"), "osm-wayflow")
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_usage_telemetry_parsing_and_prompt_cache_builder_dedup(self) -> None:
+        from rul_codegraph_mcp.deepseek_llm import PromptCacheBuilder, parse_openai_usage
+
+        ds = parse_openai_usage(
+            {
+                "prompt_tokens": 2000,
+                "completion_tokens": 100,
+                "prompt_cache_hit_tokens": 1920,
+                "prompt_cache_miss_tokens": 80,
+            }
+        )
+        assert ds is not None
+        self.assertEqual(ds.prompt_cache_hit_tokens, 1920)
+        self.assertEqual(ds.prompt_cache_miss_tokens, 80)
+        self.assertAlmostEqual(ds.cache_hit_rate_pct, 96.0, places=2)
+
+        oai = parse_openai_usage(
+            {
+                "prompt_tokens": 1000,
+                "completion_tokens": 50,
+                "prompt_tokens_details": {"cached_tokens": 960},
+            }
+        )
+        assert oai is not None
+        self.assertEqual(oai.prompt_cache_hit_tokens, 960)
+        self.assertEqual(oai.prompt_cache_miss_tokens, 40)
+
+        builder = PromptCacheBuilder(static_prefix="STATIC HEADER\n" * 50, max_turns=10)
+        first = builder.record_read_observation(turn=1, path="a.py", content="x = 1\n")
+        self.assertIn("read_file a.py", first)
+        p1 = builder.render_turn_prompt(turn=1)
+        second = builder.record_read_observation(turn=2, path="a.py", content="x = 1\n")
+        self.assertEqual(second, "T2: [cache-ref: a.py unchanged since Turn 1]")
+        p2 = builder.render_turn_prompt(turn=2)
+        self.assertTrue(p2.startswith(p1.rsplit("CURSOR:", 1)[0]))
 
 
 if __name__ == "__main__":

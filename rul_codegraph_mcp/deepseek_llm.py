@@ -1,15 +1,16 @@
 # Copyright 2026 AI Kit LLC.
 # Licensed under the Apache License, Version 2.0.
-"""Stdlib-only DeepSeek Flash client (`deepseek-flash`) with OpenRouter/Gemini fallback."""
+"""Stdlib-only DeepSeek Flash client with KV-cache routing, usage telemetry, and prefix builder."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Mapping
 
 DEFAULT_DEEPSEEK_PROVIDER = "deepseek"
@@ -18,6 +19,7 @@ DEFAULT_DEEPSEEK_MODEL = "deepseek-flash"
 DEFAULT_DEEPSEEK_MODEL_CHAIN = ("deepseek-flash",)
 DEFAULT_DEEPSEEK_API_KEY_ENVS = ("DEEPSEEK_API_KEY",)
 DEFAULT_DEEPSEEK_MODELS_ENV = "OSM_DEEPSEEK_MODELS"
+DEFAULT_DEEPSEEK_USER_ID = "osm-wayflow"
 DEFAULT_DEEPSEEK_MAX_OUTPUT_TOKENS = 8_192
 
 DEFAULT_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
@@ -30,6 +32,95 @@ _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 class DeepSeekLlmError(RuntimeError):
     """Raised when LLM configuration is invalid or all configured providers/models fail."""
+
+
+@dataclass(frozen=True)
+class UsageTelemetry:
+    """Normalized prompt/completion and KV-cache token telemetry across DeepSeek & OpenAI APIs."""
+
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    prompt_cache_hit_tokens: int = 0
+    prompt_cache_miss_tokens: int = 0
+
+    @property
+    def cache_hit_rate_pct(self) -> float:
+        denom = self.prompt_cache_hit_tokens + self.prompt_cache_miss_tokens
+        if denom <= 0:
+            denom = self.prompt_tokens
+        if denom <= 0:
+            return 0.0
+        return round((self.prompt_cache_hit_tokens * 100.0) / denom, 2)
+
+
+def parse_openai_usage(usage: Mapping[str, Any] | None) -> UsageTelemetry | None:
+    """Parse DeepSeek native (`prompt_cache_hit_tokens`) and OpenAI (`prompt_tokens_details.cached_tokens`)."""
+    if not isinstance(usage, Mapping):
+        return None
+    prompt_tokens = int(usage.get("prompt_tokens") or 0)
+    completion_tokens = int(usage.get("completion_tokens") or 0)
+    if "prompt_cache_hit_tokens" in usage and usage.get("prompt_cache_hit_tokens") is not None:
+        hit = max(0, int(usage.get("prompt_cache_hit_tokens") or 0))
+        miss = usage.get("prompt_cache_miss_tokens")
+        miss_val = max(0, int(miss)) if miss is not None else max(0, prompt_tokens - hit)
+        return UsageTelemetry(
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            prompt_cache_hit_tokens=hit,
+            prompt_cache_miss_tokens=miss_val,
+        )
+    details = usage.get("prompt_tokens_details")
+    if isinstance(details, Mapping) and details.get("cached_tokens") is not None:
+        hit = max(0, int(details.get("cached_tokens") or 0))
+        return UsageTelemetry(
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            prompt_cache_hit_tokens=hit,
+            prompt_cache_miss_tokens=max(0, prompt_tokens - hit),
+        )
+    return UsageTelemetry(
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        prompt_cache_hit_tokens=0,
+        prompt_cache_miss_tokens=max(0, prompt_tokens),
+    )
+
+
+@dataclass
+class PromptCacheBuilder:
+    """Builds KV-cache-friendly prompts: immutable static prefix + append-only history + 1-line cursor.
+
+    Unchanged repeated `read_file` observations emit a compact dedup marker:
+    `[cache-ref: <path> unchanged since Turn K]`.
+    """
+
+    static_prefix: str
+    max_turns: int = 40
+    _history: list[str] = field(default_factory=list)
+    _seen_reads: dict[str, tuple[str, int]] = field(default_factory=dict)
+
+    def record_read_observation(self, *, turn: int, path: str, content: str) -> str:
+        """Append a read observation, deduplicating identical file contents to a cache-ref line."""
+        digest = hashlib.sha256(content.encode("utf-8")).hexdigest()[:16]
+        prev = self._seen_reads.get(path)
+        if prev is not None and prev[0] == digest:
+            entry = f"T{turn}: [cache-ref: {path} unchanged since Turn {prev[1]}]"
+        else:
+            self._seen_reads[path] = (digest, turn)
+            entry = f"T{turn}: read_file {path} ({len(content)}B)\n{content}"
+        self._history.append(entry)
+        return entry
+
+    def record_observation(self, *, turn: int, label: str, content: str) -> str:
+        """Append an arbitrary non-mutated observation to the append-only turn log."""
+        entry = f"T{turn}: {label}\n{content}"
+        self._history.append(entry)
+        return entry
+
+    def render_turn_prompt(self, *, turn: int) -> str:
+        """Render prompt keeping static prefix and prior history byte-identical across turns."""
+        history_block = ("\n".join(self._history) + "\n") if self._history else ""
+        return f"{self.static_prefix.rstrip()}\n\n{history_block}CURSOR: turn={turn}/{self.max_turns}\n"
 
 
 def _validate_base_url(raw_url: str) -> str:
@@ -74,6 +165,7 @@ class DeepSeekLlmConfig:
     model_chain: tuple[str, ...] = DEFAULT_DEEPSEEK_MODEL_CHAIN
     api_key_envs: tuple[str, ...] = DEFAULT_DEEPSEEK_API_KEY_ENVS
     models_env: str = DEFAULT_DEEPSEEK_MODELS_ENV
+    user_id: str = DEFAULT_DEEPSEEK_USER_ID
     max_output_tokens: int = DEFAULT_DEEPSEEK_MAX_OUTPUT_TOKENS
     api_key_configured: bool = False
     api_key_env_used: str | None = None
@@ -89,6 +181,7 @@ class DeepSeekLlmConfig:
             "model_chain": list(self.model_chain),
             "api_key_envs": list(self.api_key_envs),
             "models_env": self.models_env,
+            "user_id": self.user_id,
             "max_output_tokens": self.max_output_tokens,
             "api_key_configured": self.api_key_configured,
             "api_key_env_used": self.api_key_env_used,
@@ -111,6 +204,7 @@ class DeepSeekCompletionResult:
     content: str
     attempts: int
     provider: str = DEFAULT_DEEPSEEK_PROVIDER
+    usage: UsageTelemetry | None = None
 
 
 def resolve_deepseek_llm_config(env: Mapping[str, str] | None = None) -> DeepSeekLlmConfig:
@@ -120,6 +214,11 @@ def resolve_deepseek_llm_config(env: Mapping[str, str] | None = None) -> DeepSee
         source.get("DEEPSEEK_BASE_URL", "").strip()
         or source.get("OSM_DEEPSEEK_BASE_URL", "").strip()
         or DEFAULT_DEEPSEEK_BASE_URL
+    )
+    user_id = (
+        source.get("DEEPSEEK_USER_ID", "").strip()
+        or source.get("OSM_DEEPSEEK_USER_ID", "").strip()
+        or DEFAULT_DEEPSEEK_USER_ID
     )
     base_url = _validate_base_url(raw_base)
     model_chain = _resolve_model_chain(source)
@@ -133,6 +232,7 @@ def resolve_deepseek_llm_config(env: Mapping[str, str] | None = None) -> DeepSee
         model_chain=model_chain,
         api_key_envs=DEFAULT_DEEPSEEK_API_KEY_ENVS,
         models_env=DEFAULT_DEEPSEEK_MODELS_ENV,
+        user_id=user_id,
         max_output_tokens=DEFAULT_DEEPSEEK_MAX_OUTPUT_TOKENS,
         api_key_configured=api_key is not None,
         api_key_env_used=key_env,
@@ -147,13 +247,16 @@ def build_chat_completion_payload(
     messages: list[dict[str, str]],
     max_output_tokens: int = DEFAULT_DEEPSEEK_MAX_OUTPUT_TOKENS,
     temperature: float | None = None,
+    user_id: str | None = DEFAULT_DEEPSEEK_USER_ID,
 ) -> dict[str, Any]:
-    """Build OpenAI-compatible DeepSeek chat completions payload."""
+    """Build OpenAI-compatible DeepSeek chat completions payload with KV-cache routing `user_id`."""
     payload: dict[str, Any] = {
         "model": model,
         "messages": messages,
         "max_tokens": int(max_output_tokens),
     }
+    if user_id:
+        payload["user_id"] = str(user_id)
     if temperature is not None:
         payload["temperature"] = float(temperature)
     return payload
@@ -183,6 +286,7 @@ class DeepSeekFlashLlmClient:
         max_tokens: int,
         temperature: float | None,
         attempts: int,
+        user_id: str | None = None,
     ) -> DeepSeekCompletionResult:
         endpoint = f"{_validate_base_url(base_url)}/chat/completions"
         payload = build_chat_completion_payload(
@@ -190,6 +294,7 @@ class DeepSeekFlashLlmClient:
             messages=messages,
             max_output_tokens=max_tokens,
             temperature=temperature,
+            user_id=user_id,
         )
         req = urllib.request.Request(
             endpoint,
@@ -207,11 +312,13 @@ class DeepSeekFlashLlmClient:
         if not choices or not isinstance(choices[0], dict):
             raise DeepSeekLlmError(f"Empty choices returned by model {model!r}")
         msg = choices[0].get("message") or {}
+        usage = parse_openai_usage(parsed.get("usage"))
         return DeepSeekCompletionResult(
             model=model,
             content=str(msg.get("content", "")),
             attempts=attempts,
             provider=provider,
+            usage=usage,
         )
 
     def _post_gemini(
@@ -292,6 +399,7 @@ class DeepSeekFlashLlmClient:
                         max_tokens=self.config.max_output_tokens,
                         temperature=temperature,
                         attempts=attempts,
+                        user_id=self.config.user_id,
                     )
                 except urllib.error.HTTPError as exc:
                     errors.append(f"deepseek:{model}: HTTP {exc.code}")
@@ -312,6 +420,7 @@ class DeepSeekFlashLlmClient:
                     max_tokens=self.config.max_output_tokens,
                     temperature=temperature,
                     attempts=attempts,
+                    user_id=None,
                 )
             except urllib.error.HTTPError as exc:
                 errors.append(f"openrouter:{or_model}: HTTP {exc.code}")

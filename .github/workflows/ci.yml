@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   python-verify:
-    name: Python 3.12 verify (unittest + selfcheck)
+    name: Python 3.12 verify (unittest + selfcheck + vitals ratchet)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -29,12 +29,20 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
+      - name: Restore cached Python tooling wheels (pip cache)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pip
+          key: pip-cache-${{ runner.os }}-py312-${{ hashFiles('pyproject.toml', 'maintainer.yaml') }}
+      - name: Install cached PyYAML tooling for governance check
+        run: python3 -m pip install --quiet "PyYAML==6.0.2"
       - name: Byte-compile modules
         run: python3 -m compileall -q wayflow_maintainer rul_codegraph_mcp
       - name: Syntax-check scripts and workflow YAML
         run: |
           bash -n scripts/link-fork-wayflow.sh
           python3 - <<'PY'
+          import yaml
           from pathlib import Path
           from rul_codegraph_mcp.yaml_lite import load_yaml_file
 
@@ -42,19 +50,29 @@ jobs:
           assert cfg["project"] == "wayflow"
           assert cfg["upstream_repo"] == "oracle/wayflow"
           assert cfg["fork_repo"] == "tuannx/wayflow"
+          assert cfg["llm_provider"]["provider"] == "deepseek"
+          assert cfg["llm_provider"]["default_model"] == "deepseek-flash"
           assert cfg["merge_policy"]["upstream_automation"] is False
           assert cfg["merge_policy"]["allow_cron_schedule"] is False
           assert len(cfg["gates"]["vital_required"]) == 12
           assert len(cfg["gates"]["extended_blocking"]) == 2
           assert len(cfg["gates"]["custom_gates"]) == 3
 
-          loop_text = Path(".github/workflows/maintainer-loop.yml").read_text(encoding="utf-8")
-          assert "workflow_dispatch" in loop_text
-          assert "schedule:" not in loop_text
-          assert "cron:" not in loop_text
+          loop_doc = yaml.safe_load(Path(".github/workflows/maintainer-loop.yml").read_text(encoding="utf-8"))
+          loop_triggers = list((loop_doc.get("on") or loop_doc.get(True) or {}).keys())
+          assert loop_triggers == ["workflow_dispatch"], loop_triggers
           print("config and workflow governance checks OK")
           PY
       - name: Run unit tests
         run: python3 -m unittest discover -s tests -v
       - name: Run selfcheck
         run: python3 -m wayflow_maintainer --mode selfcheck
+      - name: Vitals 20-Metric Simulation & 95%+ Cache Ratchet
+        run: |
+          mkdir -p out
+          python3 -m wayflow_maintainer.vitals_ratchet \
+            --baseline triage-state/vitals-baseline.json \
+            --out-json out/vitals.json \
+            --summary-md out/vitals-summary.md \
+            --enforce-ratchet
+          cat out/vitals-summary.md >> "$GITHUB_STEP_SUMMARY"

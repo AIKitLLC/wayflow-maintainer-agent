@@ -1,0 +1,313 @@
+{
+  "schema_version": "1.0",
+  "project": "wayflow",
+  "repo": "AIKitLLC/wayflow-maintainer-agent",
+  "run_label": "run-0-baseline",
+  "commit_sha": "116155cc21be8a8a1d671453178f3febe2282e72",
+  "timestamp": "2026-12-21T14:58:00Z",
+  "composite_score": 86.14,
+  "kv_prefix_cache_hit_rate_pct": 22.0,
+  "axis_scores": [
+    {
+      "key": "ARCH",
+      "label": "Arch",
+      "weight": 0.2,
+      "score": 91.6,
+      "weighted_contribution": 18.32
+    },
+    {
+      "key": "GOALS",
+      "label": "Goals",
+      "weight": 0.15,
+      "score": 93.33,
+      "weighted_contribution": 14.0
+    },
+    {
+      "key": "SKY",
+      "label": "SKY",
+      "weight": 0.1,
+      "score": 51.2,
+      "weighted_contribution": 5.12
+    },
+    {
+      "key": "GATES",
+      "label": "Gates",
+      "weight": 0.15,
+      "score": 99.33,
+      "weighted_contribution": 14.9
+    },
+    {
+      "key": "RULES",
+      "label": "Rules",
+      "weight": 0.1,
+      "score": 47.5,
+      "weighted_contribution": 4.75
+    },
+    {
+      "key": "SEC",
+      "label": "Sec",
+      "weight": 0.15,
+      "score": 100.0,
+      "weighted_contribution": 15.0
+    },
+    {
+      "key": "WHY",
+      "label": "WHY",
+      "weight": 0.15,
+      "score": 93.67,
+      "weighted_contribution": 14.05
+    }
+  ],
+  "level_scores": [
+    {
+      "key": "L1_ARCHITECTURE",
+      "label": "L1 Architecture & Code Quality",
+      "weight": 0.2,
+      "score": 91.6,
+      "weighted_contribution": 18.32
+    },
+    {
+      "key": "L2_EXECUTION_LLM",
+      "label": "L2 Execution, Delivery & LLM Cache",
+      "weight": 0.25,
+      "score": 76.48,
+      "weighted_contribution": 19.12
+    },
+    {
+      "key": "L3_CICD_CACHE",
+      "label": "L3 CI/CD Stability, Speed & Policy",
+      "weight": 0.25,
+      "score": 78.6,
+      "weighted_contribution": 19.65
+    },
+    {
+      "key": "L4_SAFETY_LEARNING",
+      "label": "L4 Security, Self-Rebuild & Learning",
+      "weight": 0.3,
+      "score": 96.83,
+      "weighted_contribution": 29.05
+    }
+  ],
+  "vitals": [
+    {
+      "id": "V01",
+      "name": "BalancedArchitectureScore",
+      "level": "L1_ARCHITECTURE",
+      "axis": "ARCH",
+      "weight": 0.06,
+      "raw": "wayflow-maintainer-agent acyclic Python core",
+      "score": 82.0,
+      "weighted_contribution": 4.92,
+      "source": "Arcade Python"
+    },
+    {
+      "id": "V02",
+      "name": "Acyclic Dependency Ratio",
+      "level": "L1_ARCHITECTURE",
+      "axis": "ARCH",
+      "weight": 0.05,
+      "raw": "0 runtime import cycles (TYPE_CHECKING aware)",
+      "score": 100.0,
+      "weighted_contribution": 5.0,
+      "source": "AST cycle check"
+    },
+    {
+      "id": "V03",
+      "name": "Smell Reduction Rate",
+      "level": "L1_ARCHITECTURE",
+      "axis": "ARCH",
+      "weight": 0.05,
+      "raw": "0 new smells (Redteam verified)",
+      "score": 92.0,
+      "weighted_contribution": 4.6,
+      "source": "Arcade/Redteam"
+    },
+    {
+      "id": "V04",
+      "name": "Codegraph MCP Coverage",
+      "level": "L1_ARCHITECTURE",
+      "axis": "ARCH",
+      "weight": 0.04,
+      "raw": "rulite-mcp native python graph (198n/460e)",
+      "score": 95.0,
+      "weighted_contribution": 3.8,
+      "source": "Live MCP"
+    },
+    {
+      "id": "V05",
+      "name": "LLM Prompt Cache Hit Rate",
+      "level": "L2_EXECUTION_LLM",
+      "axis": "SKY",
+      "weight": 0.06,
+      "raw": "0% telemetry / ~22% prefix stability (pre-Wave-5)",
+      "score": 22.0,
+      "weighted_contribution": 1.32,
+      "source": "Pre-Wave-5 audit @ 116155c"
+    },
+    {
+      "id": "V06",
+      "name": "Task Completion Rate",
+      "level": "L2_EXECUTION_LLM",
+      "axis": "GOALS",
+      "weight": 0.06,
+      "raw": "16/16+ unit tests & 6-mode maintainer loop",
+      "score": 90.0,
+      "weighted_contribution": 5.4,
+      "source": "Unittest/GHA"
+    },
+    {
+      "id": "V07",
+      "name": "Turn Efficiency Score",
+      "level": "L2_EXECUTION_LLM",
+      "axis": "GOALS",
+      "weight": 0.05,
+      "raw": "PromptCacheBuilder immutable prefix + 1-line cursor",
+      "score": 92.0,
+      "weighted_contribution": 4.6,
+      "source": "vitals_ratchet.py"
+    },
+    {
+      "id": "V08",
+      "name": "Compile First-Pass Rate",
+      "level": "L2_EXECUTION_LLM",
+      "axis": "GOALS",
+      "weight": 0.04,
+      "raw": "python3 -m compileall clean (0 errors)",
+      "score": 100.0,
+      "weighted_contribution": 4.0,
+      "source": "compileall"
+    },
+    {
+      "id": "V09",
+      "name": "Primary LLM Hit Rate (deepseek-flash)",
+      "level": "L2_EXECUTION_LLM",
+      "axis": "SKY",
+      "weight": 0.04,
+      "raw": "provider=deepseek/deepseek-flash; usage_ok=True",
+      "score": 95.0,
+      "weighted_contribution": 3.8,
+      "source": "maintainer.yaml"
+    },
+    {
+      "id": "V10",
+      "name": "CI Pass Rate",
+      "level": "L3_CICD_CACHE",
+      "axis": "GATES",
+      "weight": 0.06,
+      "raw": "CI + Arcade + Redteam + Maintainer Loop green",
+      "score": 100.0,
+      "weighted_contribution": 6.0,
+      "source": "Live GHA"
+    },
+    {
+      "id": "V11",
+      "name": "CI Cancel Stability",
+      "level": "L3_CICD_CACHE",
+      "axis": "GATES",
+      "weight": 0.04,
+      "raw": "0 unexpected cancellations",
+      "score": 100.0,
+      "weighted_contribution": 4.0,
+      "source": "Live GHA"
+    },
+    {
+      "id": "V12",
+      "name": "CI Cache Hit Rate",
+      "level": "L3_CICD_CACHE",
+      "axis": "RULES",
+      "weight": 0.05,
+      "raw": "0 actions/cache steps in ci.yml (pre-Wave-5)",
+      "score": 0.0,
+      "weighted_contribution": 0.0,
+      "source": "Pre-Wave-5 ci.yml @ 116155c"
+    },
+    {
+      "id": "V13",
+      "name": "CI Speed Index",
+      "level": "L3_CICD_CACHE",
+      "axis": "GATES",
+      "weight": 0.05,
+      "raw": "Python 3.12 CI completes <15s",
+      "score": 98.0,
+      "weighted_contribution": 4.9,
+      "source": "Live GHA"
+    },
+    {
+      "id": "V14",
+      "name": "Diff Budget Compliance",
+      "level": "L3_CICD_CACHE",
+      "axis": "RULES",
+      "weight": 0.05,
+      "raw": "15f/400L default, 35f/2000L max enforced",
+      "score": 95.0,
+      "weighted_contribution": 4.75,
+      "source": "workspace_tools.py"
+    },
+    {
+      "id": "V15",
+      "name": "Sync Freshness (M-SYNC-LAG)",
+      "level": "L4_SAFETY_LEARNING",
+      "axis": "WHY",
+      "weight": 0.03,
+      "raw": "oracle/wayflow vs tuannx/wayflow sync-fork live",
+      "score": 95.0,
+      "weighted_contribution": 2.85,
+      "source": "M-SYNC-LAG"
+    },
+    {
+      "id": "V16",
+      "name": "PR Merge Velocity",
+      "level": "L4_SAFETY_LEARNING",
+      "axis": "WHY",
+      "weight": 0.04,
+      "raw": "Fork-only auto/arcade-* / auto/fix-* reviewer ready",
+      "score": 90.0,
+      "weighted_contribution": 3.6,
+      "source": "fork_pr_reviewer.py"
+    },
+    {
+      "id": "V17",
+      "name": "Redteam Doctrine Pass Rate",
+      "level": "L4_SAFETY_LEARNING",
+      "axis": "SEC",
+      "weight": 0.08,
+      "raw": "loop_no_cron=True; cfg_ok=True",
+      "score": 100.0,
+      "weighted_contribution": 8.0,
+      "source": "Redteam/governance"
+    },
+    {
+      "id": "V18",
+      "name": "Defect Invariant Coverage",
+      "level": "L4_SAFETY_LEARNING",
+      "axis": "SEC",
+      "weight": 0.07,
+      "raw": "serde_ok=True; 12 vital + 2 ext + 3 custom gates",
+      "score": 100.0,
+      "weighted_contribution": 7.0,
+      "source": "gates.py"
+    },
+    {
+      "id": "V19",
+      "name": "Self-Rebuild Dogfood Health",
+      "level": "L4_SAFETY_LEARNING",
+      "axis": "WHY",
+      "weight": 0.04,
+      "raw": "gen N -> N+1 rebuild + fail-closed rollback tested",
+      "score": 96.0,
+      "weighted_contribution": 3.84,
+      "source": "self_rebuild.py"
+    },
+    {
+      "id": "V20",
+      "name": "Cross-Framework Learning Density",
+      "level": "L4_SAFETY_LEARNING",
+      "axis": "WHY",
+      "weight": 0.04,
+      "raw": "lessons/xref/runtime-manifest on orphan triage-state",
+      "score": 94.0,
+      "weighted_contribution": 3.76,
+      "source": "triage-state"
+    }
+  ]
+}
