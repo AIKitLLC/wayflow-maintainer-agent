@@ -1,0 +1,44 @@
+name: WayFlow Maintainer Loop
+
+# Manual dispatch ONLY — zero cron/schedule triggers.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Execution mode"
+        type: choice
+        default: selfcheck
+        options:
+          - selfcheck
+          - rebuild-and-rerun
+          - codegraph-improve
+      dry_run:
+        description: "Run read-only without mutating fork branches"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  maintainer:
+    name: WayFlow dogfood maintainer (${{ inputs.mode }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      OSM_MODE: ${{ inputs.mode }}
+      OSM_DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Execute maintainer mode
+        run: |
+          set -euo pipefail
+          echo "Running wayflow_maintainer mode=$OSM_MODE dry_run=$OSM_DRY_RUN"
+          python3 -m wayflow_maintainer --mode "$OSM_MODE" --manifest-out out/runtime-manifest.json --receipt-out out/codegraph-receipt.json

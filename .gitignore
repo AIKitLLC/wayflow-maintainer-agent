@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Dogfood venvs & build outputs
+.dogfood-venv/
+.venv/
+venv/
+dist/
+build/
+out/
+.runtime-cache/
+.arcade-cache/
+
+# Local env / secrets
+.env
+.env.*
+!.env.example

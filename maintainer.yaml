@@ -1,0 +1,125 @@
+schema_version: "1.0"
+project: "wayflow"
+language: "python"
+lang_tag: "PY"
+upstream_repo: "oracle/wayflow"
+fork_repo: "tuannx/wayflow"
+maintainer_repo: "AIKitLLC/wayflow-maintainer-agent"
+
+llm_provider:
+  provider: "meta-model-api"
+  base_url: "https://api.meta.ai/v1"
+  default_model: "muse-ember-1.1"
+  model_chain:
+    - "muse-ember-1.1"
+    - "muse-ember-1.0"
+  api_key_envs:
+    - "META_API_KEY"
+    - "MODEL_API_KEY"
+  models_env: "OSM_META_MODELS"
+  max_output_tokens: 262144
+  omit_json_object_response_format: true
+  fallback_providers:
+    - "openrouter"
+    - "gemini"
+
+merge_policy:
+  fork_internal_auto_merge: true
+  allowed_branch_patterns:
+    - "auto/arcade-*"
+    - "auto/fix-*"
+  required_vital_gates_pass_rate: 1.0
+  upstream_automation: false
+  upstream_approver: "tuannx"
+  allow_cron_schedule: false
+
+dogfood:
+  runtime_name: "wayflowcore"
+  runtime_artifact: "wayflowcore/.dogfood-venv"
+  fork_env_var: "WAYFLOW_FORK_DIR"
+  manifest_path: "triage-state/wayflow/runtime-manifest.json"
+  drift_detection:
+    check_git_head_sha: true
+    check_source_tree_hash: true
+    check_upstream_lag: true
+    watched_paths:
+      - "wayflowcore/src"
+      - "wayflowcore/pyproject.toml"
+      - "pyproject.toml"
+  lifecycle_commands:
+    build_fork_runtime: "bash scripts/link-fork-wayflow.sh"
+    link_or_install_runtime: "uv pip install --python .dogfood-venv/bin/python -e wayflowcore"
+    build_maintainer: "python3 -m compileall -q wayflow_maintainer rul_codegraph_mcp"
+    run_maintainer_selfcheck: "python3 -m wayflow_maintainer --mode selfcheck"
+    run_maintainer_improve: "python3 -m wayflow_maintainer --mode codegraph-improve"
+  self_rebuild_policy:
+    auto_rebuild_on_drift: true
+    rerun_after_patch: true
+    max_generations: 3
+    rollback_on_gate_failure: true
+
+rul_codegraph_mcp:
+  enabled: true
+  binary_path: "~/.local/bin/rulite-mcp"
+  ingest_lang: "python"
+  receipt_path: "triage-state/wayflow/benchmarks/codegraph-receipt.json"
+  mandatory_turn1_blast_radius: true
+  blast_radius_k: 5
+  blast_radius_hops: 2
+  max_blast_radius_nodes: 1500
+  min_codegraph_calls: 2
+  protected_hub_patterns:
+    - "wayflowcore.agent"
+    - "wayflowcore.flow"
+    - "wayflowcore.tools"
+    - "wayflowcore.serialization"
+    - "wayflowcore.mcp"
+    - "wayflow_maintainer.runtime"
+  seed_queries:
+    - "FlowExecutionState serialize deserialize"
+    - "MCPToolBox stdio subprocess cleanup"
+    - "runtime import cycle TYPE_CHECKING"
+
+gates:
+  vital_required:
+    - "GATE-BUILD-TEST"
+    - "GATE-LINT-FORMAT"
+    - "GATE-ARCADE-L1-L2"
+    - "GATE-ARCADE-ATTEST"
+    - "GATE-REDTEAM-DOCTRINE"
+    - "GATE-DEFECT-PERSISTENCE-SYMMETRY"
+    - "GATE-DEFECT-MULTIPASS-GUARD"
+    - "GATE-DEFECT-EXCEPTION-CONTRACT"
+    - "GATE-DEFECT-OBSERVABILITY-TRAJECTORY"
+    - "GATE-RUL-CODEGRAPH"
+    - "GATE-DOGFOOD-SELFHOST"
+    - "GATE-SELF-REBUILD-RERUN"
+  extended_blocking:
+    - "GATE-PUBLIC-API-COMPAT"
+    - "GATE-SUPPLYCHAIN-HYGIENE"
+  thresholds:
+    max_new_cycles: 0
+    max_new_high_smells: 0
+    min_balanced_architecture_score_delta: 0.0
+    max_blast_radius_nodes: 1500
+    min_codegraph_calls: 2
+    default_max_files: 15
+    default_max_changed_lines: 400
+    hard_max_files: 35
+    hard_max_changed_lines: 2000
+  custom_gates:
+    - id: "GATE-CUSTOM-WAYFLOW-CONVERSATION-SERDE"
+      name: "WayFlow conversation and flow state serde symmetry"
+      blocking: true
+      description: "Verifies conversation/flow execution state serialize <-> deserialize round-trip symmetry (PROB-ALL-PERSISTENCE-ASYMMETRY)."
+      verify_cmd: "python3 -m wayflow_maintainer --mode selfcheck --only-gate GATE-CUSTOM-WAYFLOW-CONVERSATION-SERDE"
+    - id: "GATE-CUSTOM-WAYFLOW-MCP-STDIO-CLEANUP"
+      name: "WayFlow MCP stdio cleanup and secret env scrub"
+      blocking: true
+      description: "Verifies MCP subprocess cleanup on exit/error and zero leaked secret env vars (PROB-ALL-EXCEPTION-DRIFT)."
+      verify_cmd: "python3 -m wayflow_maintainer --mode selfcheck --only-gate GATE-CUSTOM-WAYFLOW-MCP-STDIO-CLEANUP"
+    - id: "GATE-CUSTOM-WAYFLOW-RUNTIME-IMPORT-ACYCLIC"
+      name: "WayFlow runtime import acyclicity (excluding TYPE_CHECKING)"
+      blocking: true
+      description: "Uses Python ast + rul-codegraph MCP to ensure runtime imports excluding TYPE_CHECKING introduce 0 cycles."
+      verify_cmd: "python3 -m wayflow_maintainer --mode selfcheck --only-gate GATE-CUSTOM-WAYFLOW-RUNTIME-IMPORT-ACYCLIC"

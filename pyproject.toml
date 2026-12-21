@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wayflow-maintainer-agent"
+version = "0.1.0"
+description = "Self-dogfooding OSS Maintainer Agent for oracle/wayflow (tuannx/wayflow) using WayFlow idioms, Meta Muse LLM, and rul-codegraph MCP."
+readme = "README.md"
+requires-python = ">=3.12"
+license = {text = "Apache-2.0"}
+dependencies = []
+
+[project.optional-dependencies]
+wayflow = ["wayflowcore"]
+
+[project.scripts]
+wayflow-maintainer = "wayflow_maintainer.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["wayflow_maintainer*", "rul_codegraph_mcp*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*.py" = ["E402"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
