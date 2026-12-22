@@ -133,6 +133,122 @@ class TestOptimizerAndPrReviewer(unittest.TestCase):
         )
         self.assertFalse(blocked_custom.auto_merge_eligible)
 
+    def test_stagnation_early_stop_reverts_and_rotates_targets(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "pkg_a").mkdir()
+            (root / "pkg_b").mkdir()
+            (root / "pkg_a" / "mod.py").write_text("X = 1\n", encoding="utf-8")
+            (root / "pkg_b" / "mod.py").write_text("Y = 1\n", encoding="utf-8")
+            ws = CodingWorkspaceTools(root)
+            agent = WayflowCodeOptimizerAgent(ws, max_turns=6, max_stagnant_attempts=3)
+
+            def _factory(target: str):
+                if target == "pkg_a":
+                    seq = iter(
+                        [
+                            json.dumps(
+                                {
+                                    "actions": [
+                                        {
+                                            "tool": "edit_file",
+                                            "args": {
+                                                "rel_path": "pkg_a/mod.py",
+                                                "old_text": "X = 1",
+                                                "new_text": "X = 2",
+                                            },
+                                        }
+                                    ],
+                                    "done": False,
+                                    "summary": "try 1",
+                                }
+                            ),
+                            json.dumps(
+                                {
+                                    "actions": [
+                                        {
+                                            "tool": "edit_file",
+                                            "args": {
+                                                "rel_path": "pkg_a/mod.py",
+                                                "old_text": "X = 2",
+                                                "new_text": "X = 3",
+                                            },
+                                        }
+                                    ],
+                                    "done": False,
+                                    "summary": "try 2",
+                                }
+                            ),
+                            json.dumps(
+                                {
+                                    "actions": [
+                                        {
+                                            "tool": "edit_file",
+                                            "args": {
+                                                "rel_path": "pkg_a/mod.py",
+                                                "old_text": "X = 3",
+                                                "new_text": "X = 4",
+                                            },
+                                        }
+                                    ],
+                                    "done": False,
+                                    "summary": "try 3",
+                                }
+                            ),
+                        ]
+                    )
+                    return lambda _msgs: next(seq)
+                return lambda _msgs: json.dumps(
+                    {
+                        "actions": [
+                            {
+                                "tool": "write_file",
+                                "args": {"rel_path": "pkg_b/mod.py", "content": "Y = 2\n"},
+                            }
+                        ],
+                        "done": True,
+                        "summary": "improved pkg_b",
+                    }
+                )
+
+            report = agent.run_targets(
+                targets=["pkg_a", "pkg_b"],
+                llm_turn_fn_factory=_factory,
+                goal_for_target=lambda t: f"Optimize {t}",
+                score_fn=lambda: 0.5,
+            )
+            self.assertEqual(report["targets_attempted"], ["pkg_a", "pkg_b"])
+            self.assertEqual(report["improved_target"], "pkg_b")
+            self.assertTrue(report["delivered_improvement"])
+            self.assertEqual(report["diagnoses"][0]["status"], "stagnated")
+            self.assertTrue(report["diagnoses"][0]["reverted"])
+            self.assertEqual(ws.read_file("pkg_a/mod.py"), "X = 1")
+            self.assertEqual(ws.read_file("pkg_b/mod.py"), "Y = 2")
+
+    def test_dogfood_self_mode_and_workflow_contract(self) -> None:
+        wf = (REPO_ROOT / ".github" / "workflows" / "maintainer-loop.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("dogfood-self", wf)
+        self.assertIn("bug-fix", wf)
+        self.assertIn("workflow_dispatch:", wf)
+        self.assertNotIn("schedule:", wf)
+        self.assertNotIn("cron:", wf)
+        # Ensure no unsafe ${{ inputs.* }} interpolation appears inside run: blocks.
+        in_run = False
+        for line in wf.splitlines():
+            if line.strip().startswith("run:"):
+                in_run = True
+                self.assertNotIn("${{ inputs.", line)
+            elif in_run and line.startswith("      - "):
+                in_run = False
+            elif in_run:
+                self.assertNotIn("${{ inputs.", line)
+
+        tpl = (REPO_ROOT / ".github" / "PULL_REQUEST_TEMPLATE.md").read_text(encoding="utf-8")
+        self.assertIn("20-Vital Before -> After Summary", tpl)
+        self.assertIn("KV-Prefix Cache Hit Rate", tpl)
+
 
 if __name__ == "__main__":
     unittest.main()

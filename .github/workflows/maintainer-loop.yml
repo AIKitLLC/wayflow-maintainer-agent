@@ -12,14 +12,26 @@ on:
           - selfcheck
           - sync-fork
           - arcade-improve
+          - bug-fix
           - bug-fix-scaffold
+          - dogfood-self
           - self-rebuild-rerun
           - speed-loop
       issue_number:
-        description: "Upstream oracle/wayflow issue number (bug-fix-scaffold mode only, read-only)"
+        description: "Upstream oracle/wayflow issue number (bug-fix/bug-fix-scaffold, read-only)"
         type: string
         required: false
         default: ""
+      target:
+        description: "Optional comma-separated package subtree target(s) override"
+        type: string
+        required: false
+        default: ""
+      max_turns:
+        description: "Max optimizer turns per target"
+        type: string
+        required: false
+        default: "8"
       dry_run:
         description: "Run read-only without mutating fork branches or PRs"
         type: boolean
@@ -46,6 +58,8 @@ jobs:
     env:
       OSM_MODE: ${{ inputs.mode }}
       OSM_ISSUE_NUMBER: ${{ inputs.issue_number }}
+      OSM_TARGET: ${{ inputs.target }}
+      OSM_MAX_TURNS: ${{ inputs.max_turns }}
       OSM_DRY_RUN: ${{ inputs.dry_run }}
     steps:
       - name: Checkout wayflow-maintainer-agent
@@ -60,7 +74,7 @@ jobs:
           python-version: "3.12"
 
       - name: Checkout target fork (tuannx/wayflow) for fork-aware modes
-        if: inputs.mode == 'sync-fork' || inputs.mode == 'arcade-improve' || inputs.mode == 'self-rebuild-rerun'
+        if: inputs.mode == 'sync-fork' || inputs.mode == 'arcade-improve' || inputs.mode == 'bug-fix' || inputs.mode == 'self-rebuild-rerun'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: tuannx/wayflow
@@ -175,40 +189,43 @@ jobs:
           PY
               ;;
 
-            arcade-improve)
-              python3 -m wayflow_maintainer --mode selfcheck --receipt-out out/codegraph-receipt.json > out/wayflow-gates.json
-              scan_target="wayflow_maintainer"
-              if [ -d target-fork/wayflowcore/src ]; then
-                scan_target="target-fork/wayflowcore/src"
+            arcade-improve|bug-fix|dogfood-self)
+              EXTRA_ARGS=(--max-turns "${OSM_MAX_TURNS:-8}" --max-stagnant-attempts 3)
+              if [ -n "${OSM_TARGET:-}" ]; then
+                EXTRA_ARGS+=(--target "$OSM_TARGET")
               fi
-              export SCAN_TARGET="$scan_target"
-              python3 - <<'PY'
-          import json, os, subprocess
-          rc = subprocess.run(
-              ["python3", "-c", "import arcade; print(getattr(arcade, '__version__', '0.4.2'))"],
-              capture_output=True, text=True, check=False,
-          )
-          ver = (rc.stdout or rc.stderr).strip() or "0.4.2"
-          report = {
-              "mode": "arcade-improve",
-              "dry_run": os.environ["OSM_DRY_RUN"].lower() == "true",
-              "arcade_agent_version": ver,
-              "scan_target": os.environ["SCAN_TARGET"],
-              "upstream_automation": False,
-              "gates": json.load(open("out/wayflow-gates.json", encoding="utf-8"))["custom_gates"],
-          }
-          with open("out/arcade-improve.json", "w", encoding="utf-8") as fh:
-              json.dump(report, fh, indent=2)
-              fh.write("\n")
-          print(json.dumps(report, indent=2))
-          PY
+              if [ "$OSM_MODE" = "bug-fix" ] && [ -n "${OSM_ISSUE_NUMBER:-}" ]; then
+                EXTRA_ARGS+=(--issue-number "$OSM_ISSUE_NUMBER")
+              fi
+              if [ "${OSM_DRY_RUN:-true}" != "false" ]; then
+                EXTRA_ARGS+=(--dry-run)
+              fi
+              if [ "$OSM_MODE" != "dogfood-self" ] && [ -d target-fork/wayflowcore/src ]; then
+                EXTRA_ARGS+=(--fork-dir "$PWD/target-fork")
+              fi
+              python3 -m wayflow_maintainer \
+                --mode "$OSM_MODE" \
+                --receipt-out out/codegraph-receipt.json \
+                --out-json "out/${OSM_MODE}.json" \
+                "${EXTRA_ARGS[@]}"
+              python3 -m wayflow_maintainer.vitals_ratchet \
+                --baseline triage-state/vitals-baseline.json \
+                --out-json out/vitals.json \
+                --summary-md out/vitals-summary.md \
+                --enforce-ratchet
+              cat out/vitals-summary.md >> "$GITHUB_STEP_SUMMARY"
               python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
-          import json
-          r = json.load(open("out/arcade-improve.json", encoding="utf-8"))
-          print("## WayFlow Maintainer — `arcade-improve`\n")
-          print(f"- **arcade-agent**: `{r['arcade_agent_version']}` (`target={r['scan_target']}`)")
-          for g in r["gates"]:
-              print(f"- `{g['id']}`: passed=`{g['passed']}` ({g['detail']})")
+          import json, os
+          mode = os.environ["OSM_MODE"]
+          r = json.load(open(f"out/{mode}.json", encoding="utf-8"))
+          opt = r["optimizer"]
+          print(f"\n## WayFlow Maintainer — `{mode}`\n")
+          print(f"- **Target repo**: `{r['target_repo']}` (`dry_run={r['dry_run']}`, `upstream_automation=false`)")
+          print(f"- **Delivered improvement**: `{opt['delivered_improvement']}` (`improved_target={opt['improved_target']}`)")
+          print(f"- **Build & Test**: `{r['build_and_test']['profile']}` passed=`{r['build_and_test']['passed']}`")
+          print(f"- **All passed**: `{r['all_passed']}`")
+          for d in opt["diagnoses"]:
+              print(f"- Target `{d['target_subtree']}`: `{d['status']}` ({d['reason']})")
           PY
               ;;
 

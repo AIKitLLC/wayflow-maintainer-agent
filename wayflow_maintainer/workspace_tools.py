@@ -264,15 +264,378 @@ class CodingWorkspaceTools:
             "git_repo": True,
         }
 
+    def write_file(self, rel_path: str, content: str) -> dict[str, Any]:
+        """Create or overwrite a file within sandbox root with diff caps and AST cycle check."""
+        target = self._resolve_safe(rel_path)
+        existed = target.is_file()
+        prev = target.read_text(encoding="utf-8") if existed else None
+        if prev is not None and prev == content:
+            return {"path": self._rel(target), "delta_lines": 0, "status": "unchanged"}
+        delta_lines = max(
+            1,
+            abs(len(content.splitlines()) - len((prev or "").splitlines()))
+            or len(content.splitlines()),
+        )
+        self._check_budget(self._rel(target), delta_lines)
+        self._snapshot_once(target)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+        self._check_import_cycles_or_revert(self._rel(target), prev, target)
+        return {
+            "path": self._rel(target),
+            "delta_lines": delta_lines,
+            "status": "overwritten" if existed else "created",
+        }
+
+    def revert_all_touched(self) -> dict[str, Any]:
+        """Revert all snapshotted edits made during the current attempt."""
+        reverted: list[str] = []
+        for key in list(self._snapshots.keys()):
+            prev = self._snapshots.pop(key)
+            target = self.root / key
+            if prev is None:
+                target.unlink(missing_ok=True)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(prev, encoding="utf-8")
+            reverted.append(key)
+        self._touched_files.clear()
+        self._changed_lines = 0
+        return {"reverted_files": sorted(reverted), "count": len(reverted)}
+
+    def run_build_and_test(
+        self,
+        profile: str = "unittest",
+        *,
+        timeout_sec: float = 120.0,
+        max_output_chars: int = 4000,
+    ) -> dict[str, Any]:
+        """Run a safe allowlisted build/test/lint command with scrubbed env and bounded output."""
+        compile_targets = (
+            ["wayflowcore/src"]
+            if (self.root / "wayflowcore" / "src").is_dir()
+            else ["wayflow_maintainer", "rul_codegraph_mcp"]
+        )
+        allowlist: dict[str, list[str]] = {
+            "unittest": ["python3", "-m", "unittest", "discover", "-s", "tests", "-q"],
+            "pytest": ["python3", "-m", "pytest", "-p", "no:cacheprovider", "-q"],
+            "ruff-check": ["ruff", "check", "--no-cache", "."],
+            "ruff-format-check": ["ruff", "format", "--check", "."],
+            "compileall": ["python3", "-m", "compileall", "-q", *compile_targets],
+        }
+        key = profile.strip().lower()
+        if key not in allowlist:
+            raise WorkspaceSecurityError(
+                f"Disallowed command profile {profile!r}; allowed: {sorted(allowlist)}"
+            )
+        argv = allowlist[key]
+        bounded_timeout = max(1.0, min(300.0, float(timeout_sec)))
+        cap = max(200, min(16000, int(max_output_chars)))
+        try:
+            proc = subprocess.run(
+                argv,
+                cwd=str(self.root),
+                env=self._safe_env(),
+                capture_output=True,
+                text=True,
+                timeout=bounded_timeout,
+                check=False,
+            )
+        except FileNotFoundError as exc:
+            return {
+                "profile": key,
+                "argv": argv,
+                "returncode": 127,
+                "passed": False,
+                "stdout": "",
+                "stderr": f"command not found: {exc}",
+            }
+        except subprocess.TimeoutExpired:
+            return {
+                "profile": key,
+                "argv": argv,
+                "returncode": 124,
+                "passed": False,
+                "stdout": "",
+                "stderr": f"timed out after {bounded_timeout:.1f}s",
+            }
+        out_tail = proc.stdout[-cap:] if len(proc.stdout) > cap else proc.stdout
+        err_tail = proc.stderr[-cap:] if len(proc.stderr) > cap else proc.stderr
+        return {
+            "profile": key,
+            "argv": argv,
+            "returncode": proc.returncode,
+            "passed": proc.returncode == 0,
+            "stdout": out_tail.strip(),
+            "stderr": err_tail.strip(),
+        }
+
+    def fetch_open_issues(
+        self,
+        repo: str = "oracle/wayflow",
+        *,
+        limit: int = 10,
+        issue_number: int | None = None,
+        json_text: str | None = None,
+    ) -> dict[str, Any]:
+        """Read-only fetch/parse of open GitHub issues via `gh api` (GET only)."""
+        repo_slug = repo.strip()
+        if not re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", repo_slug):
+            raise WorkspaceSecurityError(f"Invalid repository slug: {repo!r}")
+        bounded_limit = max(1, min(50, int(limit)))
+
+        raw_json = json_text
+        if raw_json is None:
+            if issue_number is not None:
+                if int(issue_number) <= 0:
+                    raise ValueError("issue_number must be a positive integer")
+                endpoint = f"repos/{repo_slug}/issues/{int(issue_number)}"
+            else:
+                endpoint = (
+                    f"repos/{repo_slug}/issues?state=open&per_page={bounded_limit}"
+                )
+            env = self._safe_env()
+            tok = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+            if tok:
+                env["GH_TOKEN"] = tok
+            proc = subprocess.run(
+                ["gh", "api", "-X", "GET", endpoint],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=20.0,
+                check=False,
+            )
+            if proc.returncode != 0:
+                raise RuntimeError(
+                    f"Read-only gh api GET {endpoint} failed ({proc.returncode}): "
+                    f"{proc.stderr.strip()[:240]}"
+                )
+            raw_json = proc.stdout
+
+        import json as _json
+
+        parsed = _json.loads(raw_json)
+        items = [parsed] if isinstance(parsed, dict) else list(parsed)
+        issues: list[dict[str, Any]] = []
+        for item in items:
+            if not isinstance(item, dict) or "pull_request" in item:
+                continue
+            state = str(item.get("state", "unknown"))
+            if issue_number is not None and state != "open":
+                raise WorkspaceSecurityError(
+                    f"Refused closed/non-open issue {repo_slug}#{issue_number} (state={state})"
+                )
+            if state != "open":
+                continue
+            labels = [
+                str(lbl.get("name", lbl)) if isinstance(lbl, dict) else str(lbl)
+                for lbl in (item.get("labels") or [])
+            ]
+            issues.append(
+                {
+                    "number": int(item.get("number", 0)),
+                    "title": str(item.get("title", "")),
+                    "state": state,
+                    "labels": labels,
+                    "url": str(item.get("html_url", "")),
+                }
+            )
+            if len(issues) >= bounded_limit:
+                break
+        return {"repo": repo_slug, "count": len(issues), "issues": issues}
+
+    def format_pr_body(
+        self,
+        *,
+        summary: str,
+        seven_axes: dict[str, str] | None = None,
+        vital_rows: list[dict[str, Any]] | None = None,
+        cache_hit_pct: float | None = None,
+    ) -> str:
+        """Build a canonical 7-Axis + 20-Vital before->after PR description."""
+        axes_defaults = {
+            "WHY": summary,
+            "SKY": "Minimize regressions and keep DeepSeek KV prompt-cache >= 95%.",
+            "Goals": "Deliver verified gate-passing change on fork/self repo only.",
+            "Rules": "Zero upstream writes, zero secrets, diff budget enforced.",
+            "Gates": "12/12 Vital + 2 Extended + 3 Custom WayFlow gates checked.",
+            "Arch": "AST runtime import acyclicity preserved (excluding TYPE_CHECKING).",
+            "Sec": "Secret env scrubbed; fork/self repo allowlist enforced.",
+        }
+        merged_axes = {**axes_defaults, **(seven_axes or {})}
+        lines = [
+            "<!-- AI-assisted PR prepared by wayflow-maintainer-agent (Ready, non-draft). -->",
+            "",
+            "## 1. Seven Mandatory Axes",
+            "",
+            "| Axis | Summary & Verifiable Evidence |",
+            "| --- | --- |",
+        ]
+        for key in ("WHY", "SKY", "Goals", "Rules", "Gates", "Arch", "Sec"):
+            lines.append(f"| **{key}** | {merged_axes[key]} |")
+
+        lines.extend(
+            [
+                "",
+                "## 2. 20-Vital Before -> After Summary",
+                "",
+                "| ID | Vital | Before | After | Delta |",
+                "| --- | --- | --- | --- | --- |",
+            ]
+        )
+        if vital_rows:
+            for row in vital_rows:
+                lines.append(
+                    f"| `{row.get('id', '?')}` | {row.get('name', '')} | "
+                    f"{row.get('before', '-')} | {row.get('after', '-')} | "
+                    f"{row.get('delta', '-')} |"
+                )
+        else:
+            lines.append("| `V01-V20` | See `out/vitals-summary.md` | - | - | - |")
+        if cache_hit_pct is not None:
+            lines.append(f"\n- **KV-Prefix Cache Hit Rate:** `{cache_hit_pct:.2f}%`")
+        lines.extend(
+            [
+                "",
+                "## 3. Governance Checklist",
+                "",
+                "- [x] Target is `tuannx/wayflow` or `AIKitLLC/wayflow-maintainer-agent` "
+                "(zero writes to `oracle/wayflow`).",
+                "- [x] Ready PR (never draft) with manual `workflow_dispatch` only.",
+            ]
+        )
+        return "\n".join(lines) + "\n"
+
+    def create_branch_commit_pr(
+        self,
+        target_repo: str,
+        branch: str,
+        commit_message: str,
+        pr_title: str,
+        *,
+        base_branch: str = "main",
+        pr_body: str = "",
+        seven_axes: dict[str, str] | None = None,
+        vital_rows: list[dict[str, Any]] | None = None,
+        cache_hit_pct: float | None = None,
+        dry_run: bool = True,
+        allowed_repos: tuple[str, ...] = (
+            "tuannx/wayflow",
+            "AIKitLLC/wayflow-maintainer-agent",
+        ),
+    ) -> dict[str, Any]:
+        """Create branch, commit, push, and open a Ready PR strictly on fork/self allowlist."""
+        repo = target_repo.strip()
+        if repo == "oracle/wayflow" or repo not in allowed_repos:
+            raise WorkspaceSecurityError(
+                f"Refused PR target {repo!r}; allowed repos: {list(allowed_repos)}"
+            )
+        clean_branch = branch.strip()
+        if not clean_branch or clean_branch in ("main", "master") or ".." in clean_branch:
+            raise WorkspaceSecurityError(f"Invalid target branch name: {branch!r}")
+        if not re.match(r"^[A-Za-z0-9._/-]+$", clean_branch):
+            raise WorkspaceSecurityError(f"Branch contains disallowed chars: {branch!r}")
+
+        body = pr_body.strip() or self.format_pr_body(
+            summary=pr_title,
+            seven_axes=seven_axes,
+            vital_rows=vital_rows,
+            cache_hit_pct=cache_hit_pct,
+        )
+        plan = {
+            "target_repo": repo,
+            "base_branch": base_branch,
+            "branch": clean_branch,
+            "commit_message": commit_message,
+            "pr_title": pr_title,
+            "pr_body": body,
+            "draft": False,
+            "dry_run": bool(dry_run),
+            "pushed": False,
+            "pr_created": False,
+            "pr_url": None,
+        }
+        if dry_run:
+            return plan
+
+        git_env = self._safe_env()
+        subprocess.run(
+            ["git", "-C", str(self.root), "checkout", "-B", clean_branch],
+            env=git_env,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=20.0,
+        )
+        subprocess.run(
+            ["git", "-C", str(self.root), "add", "-A"],
+            env=git_env,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=20.0,
+        )
+        subprocess.run(
+            ["git", "-C", str(self.root), "commit", "-m", commit_message],
+            env=git_env,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=20.0,
+        )
+        gh_env = self._safe_env()
+        tok = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+        if tok:
+            gh_env["GH_TOKEN"] = tok
+        subprocess.run(
+            ["git", "-C", str(self.root), "push", "-u", "origin", clean_branch],
+            env=gh_env,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=60.0,
+        )
+        pr_proc = subprocess.run(
+            [
+                "gh",
+                "pr",
+                "create",
+                "-R",
+                repo,
+                "--base",
+                base_branch,
+                "--head",
+                clean_branch,
+                "--title",
+                pr_title,
+                "--body",
+                body,
+            ],
+            env=gh_env,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=30.0,
+        )
+        plan["pushed"] = True
+        plan["pr_created"] = True
+        plan["pr_url"] = pr_proc.stdout.strip() or None
+        return plan
+
     def tool_names(self) -> tuple[str, ...]:
         return (
             "list_files",
             "search_code",
             "read_file",
             "edit_file",
+            "write_file",
             "create_file",
             "delete_file",
             "move_file",
             "revert_file",
             "git_diff_summary",
+            "run_build_and_test",
+            "fetch_open_issues",
+            "create_branch_commit_pr",
         )
