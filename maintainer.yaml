@@ -60,6 +60,7 @@ dogfood:
 rul_codegraph_mcp:
   enabled: true
   binary_path: "~/.local/bin/rulite-mcp"
+  bootstrap_script: "scripts/build-rulite-mcp.sh"
   ingest_lang: "python"
   receipt_path: "triage-state/wayflow/benchmarks/codegraph-receipt.json"
   mandatory_turn1_blast_radius: true
@@ -106,6 +107,12 @@ gates:
     default_max_changed_lines: 2000
     hard_max_files: 100
     hard_max_changed_lines: 2000
+    max_changed_files_per_task: 50
+    max_changed_files_hard_cap: 100
+    max_changed_lines_per_task: 2000
+    max_changed_lines_hard_cap: 2000
+    max_stagnant_attempts: 3
+    min_cache_hit_rate_pct: 95.0
   custom_gates:
     - id: "GATE-CUSTOM-WAYFLOW-CONVERSATION-SERDE"
       name: "WayFlow conversation and flow state serde symmetry"

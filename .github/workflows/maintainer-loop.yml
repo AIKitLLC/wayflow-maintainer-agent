@@ -61,6 +61,8 @@ jobs:
       OSM_TARGET: ${{ inputs.target }}
       OSM_MAX_TURNS: ${{ inputs.max_turns }}
       OSM_DRY_RUN: ${{ inputs.dry_run }}
+      HAS_OSM_APP_ID: ${{ secrets.OSM_GITHUB_APP_ID != '' }}
+      HAS_OSM_APP_KEY: ${{ secrets.OSM_GITHUB_APP_PRIVATE_KEY != '' }}
     steps:
       - name: Checkout wayflow-maintainer-agent
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -73,22 +75,61 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Mint optional GitHub App token (cross-repo fork write)
+        id: app-token
+        if: env.HAS_OSM_APP_ID == 'true' && env.HAS_OSM_APP_KEY == 'true'
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ secrets.OSM_GITHUB_APP_ID }}
+          private-key: ${{ secrets.OSM_GITHUB_APP_PRIVATE_KEY }}
+          owner: AIKitLLC
+          repositories: |
+            wayflow
+            wayflow-maintainer-agent
+
       - name: Checkout target fork (AIKitLLC/wayflow) for fork-aware modes
         if: inputs.mode == 'sync-fork' || inputs.mode == 'arcade-improve' || inputs.mode == 'bug-fix' || inputs.mode == 'self-rebuild-rerun'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: AIKitLLC/wayflow
+          token: ${{ steps.app-token.outputs.token || github.token }}
           path: target-fork
           persist-credentials: false
           fetch-depth: 1
 
-      - name: Install arcade-agent==0.4.2 for arcade-improve mode
+      - name: Cache arcade-agent venv
+        id: arcade-cache
         if: inputs.mode == 'arcade-improve'
-        run: pip install --quiet "arcade-agent[languages]==0.4.2"
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .arcade-venv
+          key: arcade-agent-py-0.4.2-${{ runner.os }}-py312
+
+      - name: Install arcade-agent==0.4.2 for arcade-improve mode
+        if: inputs.mode == 'arcade-improve' && steps.arcade-cache.outputs.cache-hit != 'true'
+        run: |
+          python3 -m venv .arcade-venv
+          .arcade-venv/bin/pip install --quiet "arcade-agent[languages]==0.4.2"
+
+      - name: Activate cached arcade-agent venv
+        if: inputs.mode == 'arcade-improve'
+        run: echo "$PWD/.arcade-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Cache rulite-mcp binary
+        id: rulite-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/bin/rulite-mcp
+          key: rulite-mcp-${{ runner.os }}-7e9bfc6a3356453265ead1b7b2fad75976d48582
+
+      - name: Build rulite-mcp binary on cache miss
+        if: steps.rulite-cache.outputs.cache-hit != 'true'
+        run: bash scripts/build-rulite-mcp.sh
 
       - name: Execute maintainer mode
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
@@ -97,6 +138,7 @@ jobs:
           OSM_GITHUB_APP_PRIVATE_KEY: ${{ secrets.OSM_GITHUB_APP_PRIVATE_KEY }}
         run: |
           set -euo pipefail
+          export OSM_RULITE_MCP_BIN="$HOME/.local/bin/rulite-mcp"
           mkdir -p out
 
           # Hard upstream safety guard: upstream automation is permanently disabled.
