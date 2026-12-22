@@ -51,7 +51,7 @@
 
 ## 4. Merge & Upstream Governance Checklist
 
-- [ ] Target is `tuannx/wayflow` (fork) or this repo — zero automated writes to `oracle/wayflow`.
+- [ ] Target is `AIKitLLC/wayflow` (fork) or this repo — zero automated writes to `oracle/wayflow`.
 - [ ] Fork auto-merge only for `auto/arcade-*` / `auto/fix-*` with 12/12 Vital + all blocking Extended/Custom gates passing.
 - [ ] Manual `workflow_dispatch` only for `.github/workflows/maintainer-loop.yml` (zero cron/schedule).
 - [ ] Zero secrets, literal secret-like prefixes, or fabricated metrics/SHAs.

@@ -87,7 +87,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "description": "Commit, push, and open Ready PR on fork/self allowlist only (never upstream).",
         "required": ["target_repo", "branch", "commit_message", "pr_title"],
         "args": {
-            "target_repo": "tuannx/wayflow|AIKitLLC/wayflow-maintainer-agent",
+            "target_repo": "AIKitLLC/wayflow|AIKitLLC/wayflow-maintainer-agent",
             "branch": "string",
             "commit_message": "string",
             "pr_title": "string",
@@ -133,7 +133,7 @@ def build_static_system_prompt() -> str:
         "You are the WayFlow OSS Maintainer optimizer.\n"
         "Repository context:\n"
         "- upstream_repo: oracle/wayflow (READ-ONLY; upstream_automation: false; NEVER write).\n"
-        "- fork_repo: tuannx/wayflow (writable fork; auto/arcade-* and auto/fix-* Ready PRs).\n"
+        "- fork_repo: AIKitLLC/wayflow (writable fork; auto/arcade-* and auto/fix-* Ready PRs).\n"
         "- self_repo: AIKitLLC/wayflow-maintainer-agent (writable self-dogfood repo).\n"
         "- build/test profiles: unittest, pytest, ruff-check, ruff-format-check, compileall.\n"
         "Mandatory rules:\n"

@@ -1,6 +1,6 @@
 # wayflow-maintainer-agent
 
-Standalone self-dogfooding OSS Maintainer Agent for **`tuannx/wayflow`** (fork of **`oracle/wayflow`**, strictly read-only upstream).
+Standalone self-dogfooding OSS Maintainer Agent for **`AIKitLLC/wayflow`** (fork of **`oracle/wayflow`**, strictly read-only upstream).
 
 Part of the [`AIKitLLC/oss-maintainer-agent`](https://github.com/AIKitLLC/oss-maintainer-agent) ecosystem (`OSS/Agent-Harness Guild (TS+Py+Cross)`).
 
@@ -26,8 +26,8 @@ python3 -m wayflow_maintainer --mode selfcheck
 # Run inbound stdio MCP server
 python3 -m wayflow_maintainer --mode mcp-serve
 
-# Link an editable tuannx/wayflow fork checkout and run gen N -> N+1 rebuild/rerun
-WAYFLOW_FORK_DIR=/path/to/tuannx/wayflow bash scripts/link-fork-wayflow.sh
+# Link an editable AIKitLLC/wayflow fork checkout and run gen N -> N+1 rebuild/rerun
+WAYFLOW_FORK_DIR=/path/to/AIKitLLC/wayflow bash scripts/link-fork-wayflow.sh
 ```
 
 ## License

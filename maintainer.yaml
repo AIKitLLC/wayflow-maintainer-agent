@@ -3,7 +3,7 @@ project: "wayflow"
 language: "python"
 lang_tag: "PY"
 upstream_repo: "oracle/wayflow"
-fork_repo: "tuannx/wayflow"
+fork_repo: "AIKitLLC/wayflow"
 maintainer_repo: "AIKitLLC/wayflow-maintainer-agent"
 
 llm_provider:

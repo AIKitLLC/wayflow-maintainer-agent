@@ -93,7 +93,7 @@ class OsmMcpServer:
                         "project": cfg.get("project", "wayflow"),
                         "language": cfg.get("language", "python"),
                         "upstream_repo": cfg.get("upstream_repo", "oracle/wayflow"),
-                        "fork_repo": cfg.get("fork_repo", "tuannx/wayflow"),
+                        "fork_repo": cfg.get("fork_repo", "AIKitLLC/wayflow"),
                         "maintainer_repo": cfg.get("maintainer_repo", "AIKitLLC/wayflow-maintainer-agent"),
                         "upstream_automation": False,
                     }

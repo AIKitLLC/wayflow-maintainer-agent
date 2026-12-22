@@ -307,7 +307,7 @@ def evaluate_candidate(
         ),
         "V13": ("Python 3.12 CI completes <15s", 98.0, "Live GHA"),
         "V14": ("15f/400L default, 35f/2000L max enforced", 95.0, "workspace_tools.py"),
-        "V15": ("oracle/wayflow vs tuannx/wayflow sync-fork live", 95.0, "M-SYNC-LAG"),
+        "V15": ("oracle/wayflow vs AIKitLLC/wayflow sync-fork live", 95.0, "M-SYNC-LAG"),
         "V16": ("Fork-only auto/arcade-* / auto/fix-* reviewer ready", 90.0, "fork_pr_reviewer.py"),
         "V17": (
             f"loop_no_cron={loop_no_cron}; cfg_ok={cfg_ok}",

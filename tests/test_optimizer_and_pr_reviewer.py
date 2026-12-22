@@ -76,8 +76,8 @@ class TestOptimizerAndPrReviewer(unittest.TestCase):
 
         ok = reviewer.evaluate(
             ForkPrCandidate(
-                target_repo="tuannx/wayflow",
-                head_repo="tuannx/wayflow",
+                target_repo="AIKitLLC/wayflow",
+                head_repo="AIKitLLC/wayflow",
                 head_branch="auto/arcade-wayflow-1",
                 base_branch="main",
                 pr_number=10,
@@ -91,7 +91,7 @@ class TestOptimizerAndPrReviewer(unittest.TestCase):
         upstream = reviewer.evaluate(
             ForkPrCandidate(
                 target_repo="oracle/wayflow",
-                head_repo="tuannx/wayflow",
+                head_repo="AIKitLLC/wayflow",
                 head_branch="auto/arcade-wayflow-1",
                 base_branch="main",
                 pr_number=11,
@@ -107,8 +107,8 @@ class TestOptimizerAndPrReviewer(unittest.TestCase):
         failing_vital["GATE-RUL-CODEGRAPH"] = False
         blocked_vital = reviewer.evaluate(
             ForkPrCandidate(
-                target_repo="tuannx/wayflow",
-                head_repo="tuannx/wayflow",
+                target_repo="AIKitLLC/wayflow",
+                head_repo="AIKitLLC/wayflow",
                 head_branch="auto/fix-wayflow-2",
                 base_branch="main",
                 pr_number=12,
@@ -120,8 +120,8 @@ class TestOptimizerAndPrReviewer(unittest.TestCase):
 
         blocked_custom = reviewer.evaluate(
             ForkPrCandidate(
-                target_repo="tuannx/wayflow",
-                head_repo="tuannx/wayflow",
+                target_repo="AIKitLLC/wayflow",
+                head_repo="AIKitLLC/wayflow",
                 head_branch="auto/fix-wayflow-3",
                 base_branch="main",
                 pr_number=13,

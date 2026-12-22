@@ -1,16 +1,16 @@
 # Agents
 
-This repository (`AIKitLLC/wayflow-maintainer-agent`) is the standalone self-dogfooding OSS Maintainer Agent for **`tuannx/wayflow`** (fork of **`oracle/wayflow`**, strictly read-only upstream). Built with Python 3.12 stdlib-only core and dynamic `wayflowcore` binding (`Apache-2.0`).
+This repository (`AIKitLLC/wayflow-maintainer-agent`) is the standalone self-dogfooding OSS Maintainer Agent for **`AIKitLLC/wayflow`** (fork of **`oracle/wayflow`**, strictly read-only upstream). Built with Python 3.12 stdlib-only core and dynamic `wayflowcore` binding (`Apache-2.0`).
 
 ## Source of Truth (SSOT)
 
-1. **`maintainer.yaml`** — pair configuration (`oracle/wayflow` <-> `tuannx/wayflow`), unified LLM provider (`deepseek` / `deepseek-flash` on `https://api.deepseek.com/v1`, key `DEEPSEEK_API_KEY`, overrides `DEEPSEEK_BASE_URL` / `OSM_DEEPSEEK_BASE_URL` and `DEEPSEEK_MODEL` / `OSM_DEEPSEEK_MODEL`, optional OpenRouter/Gemini fallback), `rul-codegraph` MCP settings, diff budgets (`15f / 400L` default, `35f / 2000L` max), and all 12 Vital + 2 Extended + 3 Custom Gates.
+1. **`maintainer.yaml`** — pair configuration (`oracle/wayflow` <-> `AIKitLLC/wayflow`), unified LLM provider (`deepseek` / `deepseek-flash` on `https://api.deepseek.com/v1`, key `DEEPSEEK_API_KEY`, overrides `DEEPSEEK_BASE_URL` / `OSM_DEEPSEEK_BASE_URL` and `DEEPSEEK_MODEL` / `OSM_DEEPSEEK_MODEL`, optional OpenRouter/Gemini fallback), `rul-codegraph` MCP settings, diff budgets (`15f / 400L` default, `35f / 2000L` max), and all 12 Vital + 2 Extended + 3 Custom Gates.
 2. **Orphan branch `triage-state`** — `metrics.jsonl`, `lessons.json`, `xref-index.json`, and `runtime-manifest.json`. Zero fabricated PRs, SHAs, benchmark scores (`unmappedClaims == 0`), or secrets.
 3. **Central hub registry** — `AIKitLLC/oss-maintainer-agent` (`registry.yaml`) registers this repository for cross-framework learning (`OSS/Agent-Harness Guild (TS+Py+Cross)`).
 
 ## Merge, Upstream & Trigger Governance
 
-1. **Fork Internal Auto-Merge (`auto/arcade-*`, `auto/fix-*`)**: Eligible on **`tuannx/wayflow`** ONLY when **12/12 Vital Gates** plus all blocking Extended (`GATE-PUBLIC-API-COMPAT`, `GATE-SUPPLYCHAIN-HYGIENE`) and Custom Gates (`GATE-CUSTOM-WAYFLOW-*`) pass on the exact head SHA with `0` secret findings.
+1. **Fork Internal Auto-Merge (`auto/arcade-*`, `auto/fix-*`)**: Eligible on **`AIKitLLC/wayflow`** ONLY when **12/12 Vital Gates** plus all blocking Extended (`GATE-PUBLIC-API-COMPAT`, `GATE-SUPPLYCHAIN-HYGIENE`) and Custom Gates (`GATE-CUSTOM-WAYFLOW-*`) pass on the exact head SHA with `0` secret findings.
 2. **Upstream Protection**: **`oracle/wayflow`** is **100% read-only**. Upstream PRs, issues, and comments are **never automated** and always require explicit owner (`tuannx`) approval.
 3. **Workflow Triggers**: `.github/workflows/maintainer-loop.yml` uses manual **`workflow_dispatch` only**. Zero `schedule` / `cron` triggers.
 

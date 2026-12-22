@@ -1,6 +1,6 @@
 # Copyright 2026 AI Kit LLC.
 # Licensed under the Apache License, Version 2.0.
-"""Fail-closed PR review and fork-only auto-merge policy gate for `tuannx/wayflow`."""
+"""Fail-closed PR review and fork-only auto-merge policy gate for `AIKitLLC/wayflow`."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from typing import Any, Mapping
 from .gates import evaluate_vital_and_custom_policy
 
 UPSTREAM_REPO = "oracle/wayflow"
-DEFAULT_FORK_REPO = "tuannx/wayflow"
+DEFAULT_FORK_REPO = "AIKitLLC/wayflow"
 UPSTREAM_OWNER = "tuannx"
 AUTO_MERGE_BRANCH_RE = re.compile(r"^auto/(arcade|fix)-[A-Za-z0-9._/-]+$")
 
