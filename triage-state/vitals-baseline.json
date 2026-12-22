@@ -249,7 +249,7 @@
       "level": "L4_SAFETY_LEARNING",
       "axis": "WHY",
       "weight": 0.03,
-      "raw": "oracle/wayflow vs tuannx/wayflow sync-fork live",
+      "raw": "oracle/wayflow vs AIKitLLC/wayflow sync-fork live",
       "score": 95.0,
       "weighted_contribution": 2.85,
       "source": "M-SYNC-LAG"

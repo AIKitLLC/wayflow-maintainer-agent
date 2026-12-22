@@ -74,7 +74,7 @@ class TestOsmMcpServer(unittest.TestCase):
             self.assertEqual(len(responses), 9)  # 8 id'd responses + 1 parse error
             self.assertEqual(responses[0]["result"]["serverInfo"]["name"], "wayflow-maintainer-agent")
             self.assertEqual(len(responses[1]["result"]["tools"]), 6)
-            self.assertEqual(responses[2]["result"]["structuredContent"]["pairs"][0]["fork_repo"], "tuannx/wayflow")
+            self.assertEqual(responses[2]["result"]["structuredContent"]["pairs"][0]["fork_repo"], "AIKitLLC/wayflow")
             self.assertTrue(responses[4]["result"]["structuredContent"]["all_passed"])
             self.assertEqual(responses[5]["result"]["structuredContent"]["generation_after"], 1)
             self.assertEqual(responses[6]["result"]["structuredContent"]["vital_gate_count"], 12)

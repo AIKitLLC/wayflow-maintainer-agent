@@ -500,7 +500,7 @@ class CodingWorkspaceTools:
                 "",
                 "## 3. Governance Checklist",
                 "",
-                "- [x] Target is `tuannx/wayflow` or `AIKitLLC/wayflow-maintainer-agent` "
+                "- [x] Target is `AIKitLLC/wayflow` or `AIKitLLC/wayflow-maintainer-agent` "
                 "(zero writes to `oracle/wayflow`).",
                 "- [x] Ready PR (never draft) with manual `workflow_dispatch` only.",
             ]
@@ -521,7 +521,7 @@ class CodingWorkspaceTools:
         cache_hit_pct: float | None = None,
         dry_run: bool = True,
         allowed_repos: tuple[str, ...] = (
-            "tuannx/wayflow",
+            "AIKitLLC/wayflow",
             "AIKitLLC/wayflow-maintainer-agent",
         ),
     ) -> dict[str, Any]:

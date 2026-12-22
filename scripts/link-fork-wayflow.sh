@@ -2,7 +2,7 @@
 # Copyright 2026 AI Kit LLC.
 # Licensed under the Apache License, Version 2.0.
 #
-# Links an editable `wayflowcore` checkout from $WAYFLOW_FORK_DIR (tuannx/wayflow)
+# Links an editable `wayflowcore` checkout from $WAYFLOW_FORK_DIR (AIKitLLC/wayflow)
 # into `.dogfood-venv` and runs the self-rebuild gen N -> N+1 verification loop.
 set -euo pipefail
 

@@ -46,7 +46,7 @@ concurrency:
 
 env:
   UPSTREAM_REPO: "oracle/wayflow"
-  FORK_REPO: "tuannx/wayflow"
+  FORK_REPO: "AIKitLLC/wayflow"
   UPSTREAM_AUTOMATION: "false"
   PYTHONDONTWRITEBYTECODE: "1"
 
@@ -73,11 +73,11 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Checkout target fork (tuannx/wayflow) for fork-aware modes
+      - name: Checkout target fork (AIKitLLC/wayflow) for fork-aware modes
         if: inputs.mode == 'sync-fork' || inputs.mode == 'arcade-improve' || inputs.mode == 'bug-fix' || inputs.mode == 'self-rebuild-rerun'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: tuannx/wayflow
+          repository: AIKitLLC/wayflow
           path: target-fork
           persist-credentials: false
           fetch-depth: 1

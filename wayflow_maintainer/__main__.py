@@ -327,7 +327,7 @@ def main(argv: list[str] | None = None) -> int:
         target_repo = (
             "AIKitLLC/wayflow-maintainer-agent"
             if args.mode == "dogfood-self" or not is_real_fork
-            else "tuannx/wayflow"
+            else "AIKitLLC/wayflow"
         )
         payload, rc = _run_optimizer_mode(
             mode=args.mode,

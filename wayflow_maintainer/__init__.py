@@ -1,6 +1,6 @@
 # Copyright 2026 AI Kit LLC.
 # Licensed under the Apache License, Version 2.0.
-"""Standalone self-dogfooding OSS Maintainer Agent for oracle/wayflow (tuannx/wayflow)."""
+"""Standalone self-dogfooding OSS Maintainer Agent for oracle/wayflow (AIKitLLC/wayflow)."""
 
 from .fork_pr_reviewer import ForkPrCandidate, ForkPrReviewDecision, ForkPrReviewer
 from .gates import (

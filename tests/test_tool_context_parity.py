@@ -81,7 +81,7 @@ class TestToolAndContextParity(unittest.TestCase):
             "oracle/wayflow",
             "READ-ONLY",
             "upstream_automation: false",
-            "tuannx/wayflow",
+            "AIKitLLC/wayflow",
             "AIKitLLC/wayflow-maintainer-agent",
             "graph_blast_radius",
             "TYPE_CHECKING",
@@ -97,6 +97,7 @@ class TestToolAndContextParity(unittest.TestCase):
             re.compile(r"muse-ember", re.IGNORECASE),
             re.compile(r"\bMETA_API_KEY\b"),
             re.compile(r"tuannx/agents\b"),
+            re.compile(r"tuannx/wayflow\b"),
         )
         ignored_dirs = {".git", "__pycache__", ".pytest_cache", ".ruff_cache", ".dogfood-venv"}
         self_path = Path(__file__).resolve()

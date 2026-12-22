@@ -106,14 +106,14 @@ class TestWorkspaceTools(unittest.TestCase):
                 )
             with self.assertRaises(WorkspaceSecurityError):
                 ws.create_branch_commit_pr(
-                    target_repo="tuannx/wayflow",
+                    target_repo="AIKitLLC/wayflow",
                     branch="main",
                     commit_message="nope",
                     pr_title="nope",
                     dry_run=True,
                 )
             plan = ws.create_branch_commit_pr(
-                target_repo="tuannx/wayflow",
+                target_repo="AIKitLLC/wayflow",
                 branch="auto/arcade-wayflow-1",
                 commit_message="chore: optimize",
                 pr_title="Optimize WayFlow",

@@ -49,7 +49,7 @@ jobs:
           cfg = load_yaml_file(Path("maintainer.yaml"))
           assert cfg["project"] == "wayflow"
           assert cfg["upstream_repo"] == "oracle/wayflow"
-          assert cfg["fork_repo"] == "tuannx/wayflow"
+          assert cfg["fork_repo"] == "AIKitLLC/wayflow"
           assert cfg["llm_provider"]["provider"] == "deepseek"
           assert cfg["llm_provider"]["default_model"] == "deepseek-flash"
           assert cfg["merge_policy"]["upstream_automation"] is False
