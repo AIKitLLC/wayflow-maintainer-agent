@@ -13,12 +13,14 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from rul_codegraph_mcp.ast_graph import analyze_python_tree
+from rul_codegraph_mcp.client import RuliteMcpClient
 from rul_codegraph_mcp.deepseek_llm import DeepSeekFlashLlmClient, resolve_deepseek_llm_config
 from rul_codegraph_mcp.self_rebuild import install_fork_into_venv, run_rebuild_and_rerun
 from rul_codegraph_mcp.yaml_lite import load_yaml_file
 
 from .gates import evaluate_all_gates, run_custom_gate
-from .optimizer_agent import WayflowCodeOptimizerAgent, build_default_targets
+from .optimizer_agent import TOOL_SCHEMAS, WayflowCodeOptimizerAgent, build_default_targets
 from .osm_mcp_server import OsmMcpServer
 from .runtime import WayflowMaintainerRuntime
 from .workspace_tools import CodingWorkspaceTools
@@ -26,6 +28,63 @@ from .workspace_tools import CodingWorkspaceTools
 REPO_ROOT = Path(__file__).resolve().parents[1]
 # Documented pre-existing runtime SCC cycles in oracle/wayflow (fc4975e2) wayflowcore/src.
 REAL_FORK_BASELINE_CYCLES = 2
+
+
+class _LiveRuliteCodegraphTools:
+    """Lazily backed `graph_blast_radius` / `graph_lookup` / `semantic_search` via rulite-mcp."""
+
+    def __init__(self, source_root: Path, mcp_bin: str | None) -> None:
+        self._source_root = source_root
+        self._mcp_bin = mcp_bin
+        self._client: RuliteMcpClient | None = None
+        self._graph_handle = ""
+        self._doc_handle = ""
+
+    def _ensure_ready(self) -> RuliteMcpClient:
+        if not self._mcp_bin:
+            raise RuntimeError("rulite-mcp binary not configured/available")
+        if self._client is None:
+            client = RuliteMcpClient(self._mcp_bin, rows=0, timeout_sec=20.0)
+            self._client = client
+            g_res = client.graph_ingest(self._source_root, lang="python")
+            self._graph_handle = str(g_res.get("handle", ""))
+            docs = analyze_python_tree(self._source_root).to_docs()
+            if docs:
+                d_res = client.doc_ingest(docs)
+                self._doc_handle = str(d_res.get("handle", ""))
+        return self._client
+
+    def graph_blast_radius(
+        self, query_text: str, k: int = 5, hops: int = 2
+    ) -> dict[str, Any]:
+        client = self._ensure_ready()
+        if not self._graph_handle:
+            raise RuntimeError("rulite-mcp graph_ingest returned empty handle")
+        return client.graph_blast_radius(self._graph_handle, query_text, k=k, hops=hops)
+
+    def graph_lookup(self, name: str, exact: bool = False) -> dict[str, Any]:
+        client = self._ensure_ready()
+        if not self._graph_handle:
+            raise RuntimeError("rulite-mcp graph_ingest returned empty handle")
+        return client.graph_lookup(self._graph_handle, name, exact=exact)
+
+    def semantic_search(self, query_text: str, k: int = 5) -> dict[str, Any]:
+        client = self._ensure_ready()
+        if not self._doc_handle:
+            raise RuntimeError("rulite-mcp doc_ingest returned empty handle")
+        return client.doc_search(self._doc_handle, query_text, k=k, mode="hybrid")
+
+    def as_tool_map(self) -> dict[str, Any]:
+        return {
+            "graph_blast_radius": self.graph_blast_radius,
+            "graph_lookup": self.graph_lookup,
+            "semantic_search": self.semantic_search,
+        }
+
+    def close(self) -> None:
+        if self._client is not None:
+            self._client.close()
+            self._client = None
 
 
 def _write_json_out(out_json: str, payload: dict[str, Any]) -> None:
@@ -80,64 +139,75 @@ def _run_optimizer_mode(
         or llm_cfg.openrouter_configured
         or llm_cfg.gemini_configured
     )
+    source_root = target_root / "wayflowcore" / "src" if is_real_fork else target_root
+    cg_tools = _LiveRuliteCodegraphTools(source_root, mcp_bin)
     agent = WayflowCodeOptimizerAgent(
         ws,
         max_turns=max_turns,
         max_stagnant_attempts=max_stagnant_attempts,
+        codegraph_tools=cg_tools.as_tool_map(),
     )
 
-    if llm_available:
-        client = DeepSeekFlashLlmClient()
+    try:
+        if llm_available and not dry_run:
+            client = DeepSeekFlashLlmClient()
 
-        def _turn_fn_factory(_target: str):
-            def _call(messages: list[dict[str, str]]) -> str:
-                return client.chat_completion(messages).content
+            def _turn_fn_factory(_target: str):
+                def _call(messages: list[dict[str, str]]) -> str:
+                    return client.chat_completion(messages).content
 
-            return _call
+                return _call
 
-        opt_report = agent.run_targets(
-            targets=targets,
-            llm_turn_fn_factory=_turn_fn_factory,
-            goal_for_target=lambda t: (
-                f"Mode={mode}. Target subtree={t}. Improve architecture/defect invariants "
-                "with minimal verified edits and zero new runtime import cycles."
-                + (
-                    f" Upstream issue context: {json.dumps(issue_info)}"
-                    if issue_info
-                    else ""
-                )
-            ),
-        )
-    else:
-        # Honest deterministic diagnosis deliverable when no LLM API key is configured.
-        diagnoses = []
-        for t in targets:
-            files = ws.list_files(t, max_results=200)
-            diagnoses.append(
-                {
-                    "target_subtree": t,
-                    "status": "diagnosed_no_llm_key",
-                    "turns_executed": 0,
-                    "stagnant_attempts": 0,
-                    "file_count": len(files),
-                    "reason": (
-                        "No LLM API key configured (DEEPSEEK_API_KEY / OPENROUTER_API_KEY / "
-                        "GEMINI_API_KEY); emitted read-only target inventory deliverable."
-                    ),
-                    "reverted": False,
-                    "best_score": None,
-                }
+            opt_report = agent.run_targets(
+                targets=targets,
+                llm_turn_fn_factory=_turn_fn_factory,
+                goal_for_target=lambda t: (
+                    f"Mode={mode}. Target subtree={t}. Improve architecture/defect invariants "
+                    "with minimal verified edits and zero new runtime import cycles."
+                    + (
+                        f" Upstream issue context: {json.dumps(issue_info)}"
+                        if issue_info
+                        else ""
+                    )
+                ),
             )
-        opt_report = {
-            "targets_attempted": targets,
-            "improved_target": None,
-            "delivered_improvement": False,
-            "diagnoses": diagnoses,
-            "results": [],
-        }
+        else:
+            # Honest distinction between dry_run=True and missing LLM API key.
+            diag_status = "diagnosed_dry_run" if dry_run else "diagnosed_no_llm_key"
+            diag_reason = (
+                "dry_run=True; emitted read-only target inventory without calling LLM or mutating."
+                if dry_run
+                else (
+                    "No LLM API key configured (DEEPSEEK_API_KEY / OPENROUTER_API_KEY / "
+                    "GEMINI_API_KEY); emitted read-only target inventory deliverable."
+                )
+            )
+            diagnoses = []
+            for t in targets:
+                files = ws.list_files(t, max_results=200)
+                diagnoses.append(
+                    {
+                        "target_subtree": t,
+                        "status": diag_status,
+                        "turns_executed": 0,
+                        "stagnant_attempts": 0,
+                        "file_count": len(files),
+                        "reason": diag_reason,
+                        "reverted": False,
+                        "best_score": None,
+                    }
+                )
+            opt_report = {
+                "targets_attempted": targets,
+                "improved_target": None,
+                "delivered_improvement": False,
+                "diagnoses": diagnoses,
+                "results": [],
+            }
+    finally:
+        cg_tools.close()
 
     test_res = ws.run_build_and_test("compileall" if is_real_fork else "unittest")
-    source_root = target_root / "wayflowcore" / "src" if is_real_fork else target_root
     gates = evaluate_all_gates(
         source_root=source_root,
         mcp_bin=mcp_bin,
@@ -176,6 +246,7 @@ def _run_optimizer_mode(
         "target_repo": target_repo,
         "dry_run": bool(dry_run),
         "upstream_automation": False,
+        "tool_catalog_count": len(TOOL_SCHEMAS),
         "llm_provider": llm_cfg.to_summary(),
         "llm_available": llm_available,
         "issue_context": issue_info,
