@@ -8,11 +8,144 @@ import json
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 from rul_codegraph_mcp.deepseek_llm import PromptCacheBuilder
 
 from .workspace_tools import CodingWorkspaceTools
+
+TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
+    "list_files": {
+        "description": "List repository files under subdir (respects ignored dirs).",
+        "required": [],
+        "args": {"subdir": "string='.'", "max_results": "int=500"},
+    },
+    "search_code": {
+        "description": "Regex search across repository files.",
+        "required": ["pattern"],
+        "args": {"pattern": "string", "subdir": "string='.'", "max_hits": "int=100"},
+    },
+    "read_file": {
+        "description": "Read a line slice of a sandboxed file.",
+        "required": ["rel_path"],
+        "args": {"rel_path": "string", "start_line": "int=1", "end_line": "int|null=null"},
+    },
+    "edit_file": {
+        "description": "Replace exact single occurrence of old_text with new_text (AST cycle guarded).",
+        "required": ["rel_path", "old_text", "new_text"],
+        "args": {"rel_path": "string", "old_text": "string", "new_text": "string"},
+    },
+    "write_file": {
+        "description": "Create or overwrite a file within diff budget (AST cycle guarded).",
+        "required": ["rel_path", "content"],
+        "args": {"rel_path": "string", "content": "string"},
+    },
+    "create_file": {
+        "description": "Create a new file that does not already exist (AST cycle guarded).",
+        "required": ["rel_path", "content"],
+        "args": {"rel_path": "string", "content": "string"},
+    },
+    "delete_file": {
+        "description": "Delete a file inside sandbox root with snapshot for revert.",
+        "required": ["rel_path"],
+        "args": {"rel_path": "string"},
+    },
+    "move_file": {
+        "description": "Move a file inside sandbox root (AST cycle guarded for .py).",
+        "required": ["src_rel", "dst_rel"],
+        "args": {"src_rel": "string", "dst_rel": "string"},
+    },
+    "revert_file": {
+        "description": "Revert a file to its pre-session snapshot or git HEAD.",
+        "required": ["rel_path"],
+        "args": {"rel_path": "string"},
+    },
+    "git_diff_summary": {
+        "description": "Return touched files, changed line count, and git diff --stat.",
+        "required": [],
+        "args": {},
+    },
+    "run_build_and_test": {
+        "description": "Run allowlisted build/test/lint profile (scrubbed env, bounded output).",
+        "required": [],
+        "args": {
+            "profile": "unittest|pytest|ruff-check|ruff-format-check|compileall",
+            "timeout_sec": "float=120.0",
+            "max_output_chars": "int=4000",
+        },
+    },
+    "fetch_open_issues": {
+        "description": "Read-only GET of open GitHub issues (refuses closed issue_number).",
+        "required": [],
+        "args": {
+            "repo": "string='oracle/wayflow'",
+            "limit": "int=10",
+            "issue_number": "int|null=null",
+        },
+    },
+    "create_branch_commit_pr": {
+        "description": "Commit, push, and open Ready PR on fork/self allowlist only (never upstream).",
+        "required": ["target_repo", "branch", "commit_message", "pr_title"],
+        "args": {
+            "target_repo": "tuannx/wayflow|AIKitLLC/wayflow-maintainer-agent",
+            "branch": "string",
+            "commit_message": "string",
+            "pr_title": "string",
+            "base_branch": "string='main'",
+            "pr_body": "string=''",
+            "dry_run": "bool=true",
+        },
+    },
+    "graph_blast_radius": {
+        "description": "Mandatory Turn-1 rul-codegraph 2-hop blast radius query (rulite-mcp).",
+        "required": ["query_text"],
+        "args": {"query_text": "string", "k": "int=5", "hops": "int=2"},
+    },
+    "graph_lookup": {
+        "description": "Lookup symbol definitions and edges in rul-codegraph (rulite-mcp).",
+        "required": ["name"],
+        "args": {"name": "string", "exact": "bool=false"},
+    },
+    "semantic_search": {
+        "description": "Hybrid BM25+vector search over ingested Python modules (rulite-mcp).",
+        "required": ["query_text"],
+        "args": {"query_text": "string", "k": "int=5"},
+    },
+    "finish": {
+        "description": "Complete the optimization session with a concise evidence-backed summary.",
+        "required": ["summary"],
+        "args": {"summary": "string"},
+    },
+}
+
+
+def build_static_system_prompt() -> str:
+    """Return the 100% immutable static system prompt with repo context and tool schemas."""
+    schema_lines = []
+    for name, spec in TOOL_SCHEMAS.items():
+        args_json = json.dumps(spec["args"], sort_keys=True)
+        req_json = json.dumps(spec["required"])
+        schema_lines.append(
+            f"- {name}: {spec['description']} required={req_json} args={args_json}"
+        )
+    catalog = "\n".join(schema_lines)
+    return (
+        "You are the WayFlow OSS Maintainer optimizer.\n"
+        "Repository context:\n"
+        "- upstream_repo: oracle/wayflow (READ-ONLY; upstream_automation: false; NEVER write).\n"
+        "- fork_repo: tuannx/wayflow (writable fork; auto/arcade-* and auto/fix-* Ready PRs).\n"
+        "- self_repo: AIKitLLC/wayflow-maintainer-agent (writable self-dogfood repo).\n"
+        "- build/test profiles: unittest, pytest, ruff-check, ruff-format-check, compileall.\n"
+        "Mandatory rules:\n"
+        "1. Run Turn-1 graph_blast_radius via rul-codegraph MCP before mutating code.\n"
+        "2. Preserve runtime import acyclicity (excluding TYPE_CHECKING) and conversation serde.\n"
+        "3. Stagnation early-stop: after 3 consecutive non-improving attempts, revert and rotate.\n"
+        "4. Never output secrets, never touch oracle/wayflow, never create draft PRs.\n"
+        "5. Return ONLY JSON with keys: "
+        '{"actions": [{"tool": "...", "args": {...}}], "done": bool, "summary": "..."}.\n'
+        "Tool Argument Schemas:\n"
+        f"{catalog}"
+    )
 
 
 def _common_prefix_len(a: str, b: str) -> int:
@@ -172,14 +305,24 @@ class WayflowCodeOptimizerAgent:
         max_turns: int = 8,
         max_stagnant_attempts: int = 3,
         cooldown: PackageSubtreeCooldown | None = None,
+        codegraph_tools: Mapping[str, Callable[..., Any]] | None = None,
     ) -> None:
         self.workspace = workspace
         self.max_turns = max(1, int(max_turns))
         self.max_stagnant_attempts = max(1, int(max_stagnant_attempts))
         self.cooldown = cooldown or PackageSubtreeCooldown(cooldown_sec=0.0)
+        self._codegraph_tools: dict[str, Callable[..., Any]] = dict(codegraph_tools or {})
 
-    def _dispatch_tool(self, tool_name: str, args: dict[str, Any]) -> Any:
-        allowed: dict[str, Callable[..., Any]] = {
+    def _unavailable_codegraph(self, tool_name: str, **_kwargs: Any) -> dict[str, Any]:
+        raise RuntimeError(
+            f"rul-codegraph tool '{tool_name}' is unavailable (rulite-mcp not attached)"
+        )
+
+    def _finish_tool(self, summary: str) -> dict[str, Any]:
+        return {"finished": True, "summary": str(summary)}
+
+    def _build_dispatcher(self) -> dict[str, Callable[..., Any]]:
+        return {
             "list_files": self.workspace.list_files,
             "search_code": self.workspace.search_code,
             "read_file": self.workspace.read_file,
@@ -193,7 +336,33 @@ class WayflowCodeOptimizerAgent:
             "run_build_and_test": self.workspace.run_build_and_test,
             "fetch_open_issues": self.workspace.fetch_open_issues,
             "create_branch_commit_pr": self.workspace.create_branch_commit_pr,
+            "graph_blast_radius": self._codegraph_tools.get(
+                "graph_blast_radius",
+                lambda query_text, k=5, hops=2: self._unavailable_codegraph(
+                    "graph_blast_radius", query_text=query_text, k=k, hops=hops
+                ),
+            ),
+            "graph_lookup": self._codegraph_tools.get(
+                "graph_lookup",
+                lambda name, exact=False: self._unavailable_codegraph(
+                    "graph_lookup", name=name, exact=exact
+                ),
+            ),
+            "semantic_search": self._codegraph_tools.get(
+                "semantic_search",
+                lambda query_text, k=5: self._unavailable_codegraph(
+                    "semantic_search", query_text=query_text, k=k
+                ),
+            ),
+            "finish": self._finish_tool,
         }
+
+    def supported_tool_names(self) -> tuple[str, ...]:
+        """Return the exact tuple of tools supported by `_dispatch_tool`."""
+        return tuple(self._build_dispatcher().keys())
+
+    def _dispatch_tool(self, tool_name: str, args: dict[str, Any]) -> Any:
+        allowed = self._build_dispatcher()
         if tool_name not in allowed:
             raise ValueError(f"Unknown workspace tool: {tool_name}")
         return allowed[tool_name](**args)
@@ -261,12 +430,7 @@ class WayflowCodeOptimizerAgent:
             )
 
         # Immutable static prefix guarantees DeepSeek KV prompt-cache hits >= 95% across turns.
-        system_prompt = (
-            "You are the WayFlow OSS Maintainer optimizer. Return ONLY JSON with keys: "
-            '{"actions": [{"tool": "...", "args": {...}}], "done": bool, "summary": "..."}. '
-            "Never thrash a stagnant target; rotate after non-improving attempts. "
-            f"Available tools: {', '.join(self.workspace.tool_names())}."
-        )
+        system_prompt = build_static_system_prompt()
         cache_builder = PromptCacheBuilder(
             static_prefix=f"Subtree: {target_subtree}\nGoal: {initial_goal}",
             max_turns=self.max_turns,
@@ -324,12 +488,15 @@ class WayflowCodeOptimizerAgent:
             observations: list[dict[str, Any]] = []
             turn_mutated = False
             turn_had_failure = False
+            finish_summary: str | None = None
             for action in actions:
                 tool_name = str(action.get("tool", ""))
                 args = dict(action.get("args") or {})
                 try:
                     out = self._dispatch_tool(tool_name, args)
                     obs = {"tool": tool_name, "ok": True, "result": out}
+                    if tool_name == "finish" and isinstance(out, dict):
+                        finish_summary = str(out.get("summary") or "completed")
                     if tool_name in mutating_tools:
                         turn_mutated = True
                     if tool_name == "run_build_and_test" and isinstance(out, dict):
@@ -347,9 +514,9 @@ class WayflowCodeOptimizerAgent:
                 tool_trace.append(obs)
                 observations.append(obs)
 
-            if parsed.get("done") is True:
+            if finish_summary is not None or parsed.get("done") is True:
                 finished = True
-                summary = str(parsed.get("summary") or "completed")
+                summary = finish_summary or str(parsed.get("summary") or "completed")
                 break
 
             # Evaluate stagnation when a mutation/verification attempt did not improve score.
