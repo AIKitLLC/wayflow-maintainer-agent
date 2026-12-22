@@ -102,18 +102,18 @@ jobs:
         if: inputs.mode == 'arcade-improve'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: .arcade-venv
-          key: arcade-agent-py-0.4.2-${{ runner.os }}-py312
+          path: ~/.cache/osm-arcade-venv
+          key: arcade-agent-py-0.4.2-${{ runner.os }}-py312-v2
 
       - name: Install arcade-agent==0.4.2 for arcade-improve mode
         if: inputs.mode == 'arcade-improve' && steps.arcade-cache.outputs.cache-hit != 'true'
         run: |
-          python3 -m venv .arcade-venv
-          .arcade-venv/bin/pip install --quiet "arcade-agent[languages]==0.4.2"
+          python3 -m venv "$HOME/.cache/osm-arcade-venv"
+          "$HOME/.cache/osm-arcade-venv/bin/pip" install --quiet "arcade-agent[languages]==0.4.2"
 
       - name: Activate cached arcade-agent venv
         if: inputs.mode == 'arcade-improve'
-        run: echo "$PWD/.arcade-venv/bin" >> "$GITHUB_PATH"
+        run: echo "$HOME/.cache/osm-arcade-venv/bin" >> "$GITHUB_PATH"
 
       - name: Cache rulite-mcp binary
         id: rulite-cache
