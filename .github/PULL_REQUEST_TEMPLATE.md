@@ -38,7 +38,18 @@
 | `GATE-CUSTOM-WAYFLOW-MCP-STDIO-CLEANUP` | | | | [ ] | |
 | `GATE-CUSTOM-WAYFLOW-RUNTIME-IMPORT-ACYCLIC` | | | | [ ] | |
 
-## 3. Merge & Upstream Governance Checklist
+## 3. 20-Vital Before -> After Summary
+
+| Metric / Group | Before | After | Delta | Target |
+| --- | --- | --- | --- | --- |
+| **Composite Score (weighted)** | | | | `>= baseline` |
+| **KV-Prefix Cache Hit Rate** | | | | `>= 95.0%` |
+| **L1 Architecture (`V01`–`V04`, w=0.20)** | | | | `no regress` |
+| **L2 Execution & LLM (`V05`–`V09`, w=0.25)** | | | | `no regress` |
+| **L3 CI/CD & Cache (`V10`–`V14`, w=0.25)** | | | | `no regress` |
+| **L4 Safety & Learning (`V15`–`V20`, w=0.30)** | | | | `V17/V18 = 100%` |
+
+## 4. Merge & Upstream Governance Checklist
 
 - [ ] Target is `tuannx/wayflow` (fork) or this repo — zero automated writes to `oracle/wayflow`.
 - [ ] Fork auto-merge only for `auto/arcade-*` / `auto/fix-*` with 12/12 Vital + all blocking Extended/Custom gates passing.
